@@ -1066,6 +1066,13 @@ function informationAnswerFailure(error: unknown): {
   return { message: "Your answer could not be sent. Please try again.", questionGone: false };
 }
 
+function rowQuestions(row: TrackedBugRecord): readonly BugInformationRequest[] {
+  const active = row.information_request;
+  const questions = new Map((row.information_requests || []).map((q) => [q.id, q]));
+  if (active) questions.set(active.id, active);
+  return Array.from(questions.values());
+}
+
 function BugInformationRequestCard({
   request,
   draft,
@@ -1085,7 +1092,7 @@ function BugInformationRequestCard({
   const selectedOption = draft.option && request.options.includes(draft.option)
     ? draft.option
     : null;
-  const canSend = !busy && Boolean(
+  const canSend = request.response_allowed && !busy && Boolean(
     selectedOption || (request.allows_written_answer && draft.answer.trim()),
   );
   return <form
@@ -1098,7 +1105,7 @@ function BugInformationRequestCard({
     style={{ display: "grid", gap: 10, minWidth: 0, margin: 0, padding: 14, border: "1px solid color-mix(in srgb, var(--handrail-bug-warning-text) 38%, var(--handrail-bug-border))", borderRadius: 11, background: "linear-gradient(135deg, color-mix(in srgb, var(--handrail-bug-warning-text) 6%, var(--handrail-bug-surface)), var(--handrail-bug-surface))" }}
   >
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: "4px 12px" }}>
-      <span style={{ color: "var(--handrail-bug-warning-text)", fontSize: 10, fontWeight: 900, letterSpacing: ".08em", textTransform: "uppercase" }}>Needs your input</span>
+      <span style={{ color: "var(--handrail-bug-warning-text)", fontSize: 10, fontWeight: 900, letterSpacing: ".08em", textTransform: "uppercase" }}>{request.answer ? "Answered" : request.response_allowed ? "Needs your input" : "Clarification"}</span>
       {request.asked_at && <span style={{ color: "var(--handrail-bug-muted-text)", fontSize: 10 }}>Asked {bugDate(request.asked_at)}</span>}
     </div>
     {request.current_behavior && <div data-handrail-bug-information-current-behavior="true" style={{ padding: "9px 10px", border: "1px solid var(--handrail-bug-border)", borderRadius: 8, background: "var(--handrail-bug-surface-muted)", fontSize: 12, lineHeight: 1.45 }}>
@@ -1116,7 +1123,7 @@ function BugInformationRequestCard({
           aria-pressed={selected}
           aria-label={`${letter}. ${option}`}
           data-handrail-bug-information-option={letter}
-          disabled={busy}
+          disabled={busy || !request.response_allowed}
           onClick={() => onChange({ ...draft, option: selected ? null : option })}
           style={{
             ...buttonStyle("secondary"),
@@ -1139,13 +1146,13 @@ function BugInformationRequestCard({
         </button>;
       })}
     </div>}
-    {request.allows_written_answer && <label style={{ ...styles.label, marginBottom: 0 }}>
+    {request.response_allowed && request.allows_written_answer && <label style={{ ...styles.label, marginBottom: 0 }}>
       {request.options.length > 0 ? "Or write your own answer" : "Your answer"}
       <textarea
         data-handrail-bug-information-answer="true"
         maxLength={MAX_INFORMATION_REQUEST_ANSWER_CHARACTERS}
         rows={2}
-        disabled={busy}
+        disabled={busy || !request.response_allowed}
         value={draft.answer}
         onChange={(event) => onChange({ ...draft, answer: event.target.value })}
         placeholder="Describe what you expected or what you see."
@@ -1153,14 +1160,14 @@ function BugInformationRequestCard({
       />
     </label>}
     {error && <div role="alert" style={{ ...styles.status, marginBottom: 0, background: "var(--handrail-bug-danger-surface)", color: "var(--handrail-bug-danger-text)" }}>{error}</div>}
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+    {request.response_allowed ? <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
       <span style={{ flex: "1 1 200px", minWidth: 0, color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>Handrail reviews this report again with your answer.</span>
       <button
         type="submit"
         disabled={!canSend}
         style={{ ...buttonStyle("primary"), opacity: canSend ? 1 : 0.55, cursor: busy ? "wait" : canSend ? "pointer" : "not-allowed" }}
       >{busy ? "Sending…" : "Send answer"}</button>
-    </div>
+    </div> : <span style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{request.answer ? [request.answer.option, request.answer.text].filter(Boolean).join(" · ") : "The reporter has been asked."}</span>}
   </form>;
 }
 
@@ -1183,13 +1190,13 @@ function BugHistoryRow({
   readonly onToggle: (bugId: string) => void;
   readonly onArchive: (bugId: string) => Promise<void>;
   readonly onRestore: (bugId: string) => Promise<void>;
-  readonly answerDraft: InformationAnswerDraft;
+  readonly answerDraft: Readonly<Record<string, InformationAnswerDraft>>;
   readonly answering: boolean;
-  readonly answerError: string | null;
+  readonly answerError: Readonly<Record<string, string | null>>;
   readonly onAnswerDraftChange: (requestId: string, draft: InformationAnswerDraft) => void;
   readonly onAnswerSubmit: (bug: TrackedBugRecord, request: BugInformationRequest) => void;
 }): ReactElement {
-  const informationRequest = bug.is_owner !== false ? bug.information_request || null : null;
+
   const group = bugStatusGroup(bug);
   const statusTimestamp = bug.status_rollup.updated_at || bug.updated_at;
   const journey = journeyForBug(bug);
@@ -1231,17 +1238,17 @@ function BugHistoryRow({
         {busy ? "Updating…" : bug.archived ? "Restore" : "Archive"}
       </button>}
     </div>
-    {informationRequest && <div role="cell" data-handrail-bug-information-request-cell="true" style={{ gridColumn: "1 / -1", minWidth: 0 }}>
+    {rowQuestions(bug).map(informationRequest => <div key={informationRequest.id} role="cell" data-handrail-bug-information-request-cell="true" style={{ gridColumn: "1 / -1", minWidth: 0 }}>
       <BugInformationRequestCard
         key={informationRequest.id}
         request={informationRequest}
-        draft={answerDraft}
+        draft={answerDraft[informationRequest.id] || EMPTY_INFORMATION_ANSWER_DRAFT}
         busy={answering}
-        error={answerError}
+        error={answerError[informationRequest.id] || null}
         onChange={(draft) => onAnswerDraftChange(informationRequest.id, draft)}
         onSubmit={() => onAnswerSubmit(bug, informationRequest)}
       />
-    </div>}
+    </div>)}
     {expanded && <div role="cell" data-handrail-bug-history-detail="true" style={{ display: "contents" }}><BugResolutionReceipt bug={bug} /></div>}
   </article>;
 }
@@ -1269,6 +1276,7 @@ function BugHistory(): ReactElement {
   // refresh that replaces row objects never clears a half-written answer.
   const [answerDrafts, setAnswerDrafts] = useState<Readonly<Record<string, InformationAnswerDraft>>>({});
   const [answerErrors, setAnswerErrors] = useState<Readonly<Record<string, string>>>({});
+  const answerInFlight = useRef(false);
   const [answeringRequestId, setAnsweringRequestId] = useState<string | null>(null);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const trackingStatusRef = useRef(reporter.tracking.status);
@@ -1278,8 +1286,7 @@ function BugHistory(): ReactElement {
   const answeringHistoryRef = useRef(false);
   answeringHistoryRef.current = answeringRequestId !== null
     || reporter.tracking.bugs.some((bug) => {
-      const request = bug.information_request;
-      return Boolean(request && informationAnswerDraftHasInput(answerDrafts[request.id]));
+      return rowQuestions(bug).some(q => informationAnswerDraftHasInput(answerDrafts[q.id]));
     });
 
   useEffect(() => () => {
@@ -1364,13 +1371,14 @@ function BugHistory(): ReactElement {
   };
 
   const sendAnswer = async (bug: TrackedBugRecord, request: BugInformationRequest) => {
-    if (answeringRequestId !== null) return;
+    if (answerInFlight.current || !request.response_allowed) return;
     const draft = answerDrafts[request.id] || EMPTY_INFORMATION_ANSWER_DRAFT;
     const option = draft.option && request.options.includes(draft.option)
       ? draft.option
       : undefined;
     const answer = request.allows_written_answer ? draft.answer.trim() || undefined : undefined;
     if (!option && !answer) return;
+    answerInFlight.current = true;
     setAnsweringRequestId(request.id);
     setHistoryActionError(null);
     setHistoryNotice(null);
@@ -1397,6 +1405,7 @@ function BugHistory(): ReactElement {
         setAnswerErrors((current) => ({ ...current, [request.id]: failure.message }));
       }
     } finally {
+      answerInFlight.current = false;
       setAnsweringRequestId(null);
     }
   };
@@ -1537,9 +1546,9 @@ function BugHistory(): ReactElement {
             onToggle={(bugId) => setExpandedBugId((current) => current === bugId ? null : bugId)}
             onArchive={(bugId) => changeArchive(bugId, true)}
             onRestore={(bugId) => changeArchive(bugId, false)}
-            answerDraft={(bug.information_request && answerDrafts[bug.information_request.id]) || EMPTY_INFORMATION_ANSWER_DRAFT}
-            answering={Boolean(bug.information_request && answeringRequestId === bug.information_request.id)}
-            answerError={(bug.information_request && answerErrors[bug.information_request.id]) || null}
+            answerDraft={answerDrafts}
+            answering={answeringRequestId !== null}
+            answerError={answerErrors}
             onAnswerDraftChange={changeAnswerDraft}
             onAnswerSubmit={(answeredBug, request) => void sendAnswer(answeredBug, request)}
           />)}

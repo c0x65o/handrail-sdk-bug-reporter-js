@@ -1146,7 +1146,6 @@ test("history parses an open information request and keeps records valid when it
     informationRequest({ options: ["A", "B", "C", "D", "E"] }),
     informationRequest({ options: ["A", 7] }),
     informationRequest({ options: ["A", "A"] }),
-    informationRequest({ response_allowed: false }),
     informationRequest({ options: [], allows_written_answer: false }),
   ];
   const bugs = [
@@ -1169,7 +1168,7 @@ test("history parses an open information request and keeps records valid when it
   assert.ok(Object.isFrozen(open.options));
   assert.equal(page.bugs[1].information_request, null);
   assert.equal(page.bugs[2].information_request, null);
-  assert.equal(page.bugs[3].information_request, null, "shared rows are never answerable");
+  assert.deepEqual(page.bugs[3].information_request, informationRequest());
   assert.deepEqual(page.bugs[4].information_request.options, []);
   assert.equal(page.bugs[4].information_request.current_behavior, null);
   for (const bug of page.bugs.slice(5)) {

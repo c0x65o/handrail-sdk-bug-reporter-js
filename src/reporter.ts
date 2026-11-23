@@ -293,6 +293,7 @@ export interface BugResolutionJourney {
  * report's premise conflicts with the product's current behavior.
  */
 export interface BugInformationRequest {
+  readonly answer?: { readonly option: string | null; readonly text: string | null };
   readonly id: string;
   /** What the product does today, when Handrail can state it. */
   readonly current_behavior: string | null;
@@ -301,7 +302,7 @@ export interface BugInformationRequest {
   readonly options: readonly string[];
   readonly allows_written_answer: boolean;
   readonly asked_at: string | null;
-  readonly response_allowed: true;
+  readonly response_allowed: boolean;
 }
 
 export interface BugInformationRequestAnswerInput {
@@ -339,6 +340,7 @@ export interface TrackedBugRecord {
    * An open question for this reporter. Null when none is open, for shared
    * rows, against older Handrail servers, or when the projection is malformed.
    */
+  readonly information_requests?: readonly BugInformationRequest[];
   readonly information_request?: BugInformationRequest | null;
   /** Metadata from this reporter's latest submission for the canonical bug. */
   readonly reported_app_version: string | null;
@@ -1106,9 +1108,9 @@ function bugResolutionJourney(input: unknown): BugResolutionJourney | null {
  * Optional projection: any unexpected shape yields null so the surrounding
  * history record and page remain valid.
  */
-function bugInformationRequest(input: unknown): BugInformationRequest | null {
+function bugInformationRequest(input: unknown, owner: boolean): BugInformationRequest | null {
   const record = plainRecord(input);
-  if (!record || record.response_allowed !== true) return null;
+  if (!record) return null;
   const id = nullableString(record.id);
   const question = nullableString(record.question);
   if (!id || !question || !Array.isArray(record.options)) return null;
@@ -1120,7 +1122,8 @@ function bugInformationRequest(input: unknown): BugInformationRequest | null {
   }
   if (options.length === 1 || options.length > 4) return null;
   const allowsWrittenAnswer = record.allows_written_answer === true;
-  if (!allowsWrittenAnswer && options.length === 0) return null;
+  const reply = plainRecord(record.answer);
+  if (!reply && !allowsWrittenAnswer && options.length === 0) return null;
   return Object.freeze({
     id,
     current_behavior: nullableString(record.current_behavior),
@@ -1128,7 +1131,8 @@ function bugInformationRequest(input: unknown): BugInformationRequest | null {
     options: Object.freeze(options),
     allows_written_answer: allowsWrittenAnswer,
     asked_at: nullableString(record.asked_at),
-    response_allowed: true,
+    ...(reply ? { answer: { option: nullableString(reply.option), text: nullableString(reply.text) } } : {}),
+    response_allowed: !reply && (!record.status || record.status === "open") && (record.response_allowed === true || (owner && record.response_allowed === undefined)),
   });
 }
 
@@ -1194,10 +1198,10 @@ function trackedBugRecord(input: unknown): TrackedBugRecord | null {
       updated_at: nullableString(rollup.updated_at),
     }),
     resolution_journey: bugResolutionJourney(record.resolution_journey),
-    // Shared rows are read-only; only the reporter may answer their own question.
-    information_request: record.is_owner === false
-      ? null
-      : bugInformationRequest(record.information_request),
+    information_request: bugInformationRequest(record.information_request, record.is_owner !== false),
+    ...(Array.isArray(record.information_requests) ? {
+      information_requests: record.information_requests.map((q) => bugInformationRequest(q, record.is_owner !== false)).filter((q): q is BugInformationRequest => q !== null),
+    } : {}),
     is_owner: record.is_owner !== false,
     reported_app_version: nullableString(record.reported_app_version),
     reported_route: nullableString(record.reported_route),

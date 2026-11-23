@@ -1026,7 +1026,7 @@ function sendAnswerButton(renderer) {
     .find((button) => button.props.type === "submit");
 }
 
-test("an open information request shows an answer card that replaces the read-only next step", async () => {
+for (const owner of [true, false]) test(`an open information request on an ${owner ? "owner" : "authorized shared"} row can be answered`, async () => {
   const requests = [];
   let answered = false;
   const fetch = async (url, init) => {
@@ -1045,7 +1045,7 @@ test("an open information request shows an answer card that replaces the read-on
     return jsonResponse(questionHistoryPage([
       answered
         ? { ...questionBug("bug-rfi", null), resolution_journey: readOnlyDiagnosisJourney() }
-        : questionBug("bug-rfi", artistQuestion()),
+        : { ...questionBug("bug-rfi", artistQuestion()), is_owner: owner },
     ]));
   };
   const renderer = await openQuestionHistory(fetch);
@@ -1244,4 +1244,18 @@ test("background history refresh pauses while an answer has unsent input and kee
     globalThis.clearInterval = originalClearInterval;
     await act(async () => renderer?.unmount());
   }
+});
+
+test("collapsed shared history keeps the read-only question and answered choices", async () => {
+  const active = artistQuestion({ response_allowed: false });
+  const previous = artistQuestion({ id: "previous", question: "Which device?", answer: { text: "Phone" }, status: "answered" });
+  const renderer = await openQuestionHistory(async () => jsonResponse(questionHistoryPage([
+    { ...questionBug("shared", active), is_owner: false, information_requests: [previous, active] },
+  ])));
+  const cards = renderer.root.findAllByProps({ "data-handrail-bug-information-request": "true" });
+  assert.equal(cards.length, 2);
+  assert.match(renderedText(cards[0]), /Which device.*Phone/s);
+  assert.match(renderedText(cards[1]), /The reporter has been asked/);
+  assert.equal(cards.flatMap(card => card.findAllByType("textarea")).length, 0);
+  await act(async () => renderer.unmount());
 });
