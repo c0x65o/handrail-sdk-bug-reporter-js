@@ -419,17 +419,19 @@ it active again. The packaged tracker offers individual **Archive** and
 ### Answer the team's questions
 
 When Handrail's analysis finds that a report's premise conflicts with the
-product's current behavior, it may ask the reporter one question. The owned
+product's current behavior, it may ask the reporter one question. The
 history row (from `listBugs` or `getBug`) then carries `information_request`:
 `current_behavior` (what the product does today, or `null`), `question`, and
 zero or two to four `options`. The reporter can always write their own answer.
 While the question is open the row keeps the existing `needs_attention` group
-with the headline **Needs your input**. Older servers, shared All users rows,
-and malformed projections yield `null` without invalidating the row.
+with the headline **Needs your input**. Shared rows display the same question. Show answer controls when
+`response_allowed` is true. Older responses without this field default to the
+row's ownership. When present, `information_requests` carries ordered questions
+and previously submitted answers. Missing or malformed questions yield `null`.
 
 ```ts
 const request = bug.information_request;
-if (request) {
+if (request?.response_allowed) {
   const result = await reporter.answerInformationRequest(bug.id, request.id, {
     option: request.options[0], // optional: one of request.options
     answer: "I tried from the artist profile.", // optional: up to 4000 characters
