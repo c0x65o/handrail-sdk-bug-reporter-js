@@ -56,6 +56,7 @@ export type {
   BugAutomationMaxRisk,
   BugArchiveClosedResult,
   BugArchiveResult,
+  BugAdministratorAction,
   BugInformationRequest,
   BugInformationRequestAnswerInput,
   BugInformationRequestAnswerResult,

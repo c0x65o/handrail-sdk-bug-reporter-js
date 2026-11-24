@@ -62,6 +62,7 @@ export type {
   AutomationOptionKey,
   BugArchiveClosedResult,
   BugArchiveResult,
+  BugAdministratorAction,
   BugInformationRequest,
   BugInformationRequestAnswerInput,
   BugInformationRequestAnswerResult,
@@ -481,6 +482,8 @@ export function createSameOriginBugReporterHandler<
       && pathParts[0] === "bugs"
       && pathParts[2] === "information-requests"
       && pathParts[4] === "answer";
+    const isConfirmation = request.method === "POST" && pathParts.length === 4
+      && pathParts[0] === "bugs" && pathParts[2] === "administrator-step" && pathParts[3] === "confirm";
     const sendsBody = isSubmission || isSubscription || isInformationAnswer;
     if (
       !isPolicy
@@ -489,6 +492,7 @@ export function createSameOriginBugReporterHandler<
       && !isArchive
       && !isArchiveClosed
       && !isSubscription
+      && !isConfirmation
       && !isInformationAnswer
       && !isSubmission
     ) {
@@ -543,7 +547,7 @@ export function createSameOriginBugReporterHandler<
     let endpoint: URL;
     if (isPolicy) endpoint = new URL(endpoints!.policy);
     else if (isHistory) endpoint = new URL(endpoints!.history);
-    else if (isLookup || isArchive || isSubscription || isInformationAnswer) {
+    else if (isLookup || isArchive || isSubscription || isInformationAnswer || isConfirmation) {
       let bugId: string;
       let requestId = "";
       try {
@@ -560,6 +564,7 @@ export function createSameOriginBugReporterHandler<
         `${endpoints!.bugs}/${encodeURIComponent(bugId)}${
           isArchive
             ? "/archive"
+            : isConfirmation ? "/administrator-step/confirm"
             : isSubscription
               ? "/subscription"
               : isInformationAnswer
@@ -577,6 +582,7 @@ export function createSameOriginBugReporterHandler<
       || isArchive
       || isArchiveClosed
       || isSubscription
+      || isConfirmation
       || isInformationAnswer
     ) {
       endpoint.searchParams.set("project_id", projectId!);
@@ -623,11 +629,7 @@ export function createSameOriginBugReporterHandler<
       applicationSessionForwarded = Boolean(applicationSessionToken);
       try {
         upstream = await fetchImpl(endpoint, {
-          method: sendsBody
-            ? "POST"
-            : isArchive || isArchiveClosed
-              ? request.method
-              : "GET",
+          method: request.method,
           headers,
           body: sendsBody
             ? applicationSessionToken
@@ -674,7 +676,7 @@ export function createSameOriginBugReporterHandler<
           attempts,
         });
       }
-      if (isInformationAnswer) return forwardedInformationAnswerError(upstream);
+      if (isInformationAnswer || isConfirmation) return forwardedInformationAnswerError(upstream);
       return forwardingJson(upstream.status, "bug_reporting_rejected");
     }
     let responseBody: string;

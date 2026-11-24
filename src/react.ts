@@ -79,6 +79,7 @@ export type {
   AutomationOptionKey,
   BugArchiveClosedResult,
   BugArchiveResult,
+  BugAdministratorAction,
   BugInformationRequest,
   BugInformationRequestAnswerInput,
   BugInformationRequestAnswerResult,

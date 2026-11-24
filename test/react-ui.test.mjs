@@ -1002,12 +1002,12 @@ function questionHistoryPage(bugs) {
   };
 }
 
-async function openQuestionHistory(fetch, beforeHistory = () => undefined) {
+async function openQuestionHistory(fetch, beforeHistory = () => undefined, loadPolicyOnMount = false) {
   let renderer;
   await act(async () => {
     renderer = create(createElement(
       HandrailBugReporterProvider,
-      { config: config(fetch), loadPolicyOnMount: false },
+      { config: config(fetch), loadPolicyOnMount },
       createElement(HandrailBugReporterDialog, { open: true, onClose: () => undefined }),
     ));
   });
@@ -1259,3 +1259,55 @@ test("collapsed shared history keeps the read-only question and answered choices
   assert.equal(cards.flatMap(card => card.findAllByType("textarea")).length, 0);
   await act(async () => renderer.unmount());
 });
+
+for (const audience of ["mine", "all"]) test(`administrator step in ${audience} history confirms once and refreshes`, async () => {
+  let posts = 0, refreshed = false;
+  const step = { kind: "administrator_correction", responsible: "administrator",
+    label: "Waiting on an administrator", summary: "Enable checkout in Settings." };
+  const fetch = async (url, init) => {
+    if (String(url).includes("/policy")) return jsonResponse({ ...reporterPolicy, history: { all_users: true } });
+    if (init.method === "POST") {
+      assert.match(String(url), /\/bugs\/active\/administrator-step\/confirm\?project_id=project-123&environment=staging$/);
+      assert.equal(init.body, undefined);
+      assert.equal(init.headers["x-handrail-application-session-token"], "current-session");
+      posts++;
+      return jsonResponse({ contract_version: "v1", bug_id: "active", confirmed: true, replayed: false, confirmed_by: "administrator", check_started: true });
+    }
+    const shared = String(url).includes("audience=all");
+    if (posts && shared === (audience === "all")) refreshed = true;
+    const row = { ...questionBug("active", null), resolution_journey: null, is_owner: !shared };
+    row.status_rollup.label = "Administrator action required";
+    return jsonResponse(questionHistoryPage([{...row, id:"legacy", title:"Legacy bug"}, { ...row, id: "readonly", next_action: { ...step, confirmation: { allowed: false, checking: false } } },
+      { ...row, id: "active", next_action: { ...step, confirmation: { allowed: !posts, checking: !!posts } } }]));
+  };
+  const renderer = await openQuestionHistory(fetch, undefined, true);
+  if (audience === "all") await act(async () => renderer.root.findAllByType("button").find(b => renderedText(b) === "All users").props.onClick());
+  const rows = () => renderer.root.findAllByProps({ "data-handrail-bug-history-row": "true" });
+  const buttons = (row) => row.findAllByType("button").filter(b => renderedText(b) === "I made this change");
+  assert.equal(rows()[0].findAllByProps({ "data-handrail-bug-next-step": "true" }).length, 0);
+  assert.match(renderedText(rows()[1]), /Administrator action required/);
+  assert.match(renderedText(rows()[1]), /Enable checkout in Settings/);
+  assert.equal(buttons(rows()[1]).length, 0);
+  await act(async () => rows()[2].findByProps({ "aria-label": "View Bug active" }).props.onClick());
+  assert.match(renderedText(rows()[2].findByProps({ "data-handrail-bug-history-detail": "true" })), /Waiting on an administrator.*Enable checkout/s);
+  const click = buttons(rows()[2])[0].props.onClick;
+  await act(async () => { click(); click(); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(posts, 1);
+  assert.equal(refreshed, true);
+  assert.equal(rows()[2].findAllByType("button").find(b => renderedText(b) === "Checking…").props.disabled, true);
+  await act(async () => renderer.unmount());
+});
+
+for (const [status, code, message] of [[403, "bug_administrator_step_forbidden", /permission/],
+  [409, "bug_administrator_step_not_pending", /no longer pending/], [404, "bug_history_not_found", /no longer available/]]) {
+  test(`administrator confirmation displays ${code}`, async () => {
+    const renderer = await openQuestionHistory(async (_url, init) => init.method === "POST"
+      ? jsonResponse({code}, status)
+      : jsonResponse(questionHistoryPage([{ ...trackedBug("active"), next_action: {kind:"administrator_correction",
+        responsible:"administrator", label:"Update configuration", summary:"Enable checkout.", confirmation:{allowed:true, checking:false}} }])));
+    await act(async () => { renderer.root.findAllByType("button").find(b => renderedText(b) === "I made this change").props.onClick();
+      await new Promise(r => setTimeout(r, 10)); });
+    assert.match(renderedText(renderer.root.findByProps({role:"alert"})), message);
+    await act(async () => renderer.unmount());
+  });
+}

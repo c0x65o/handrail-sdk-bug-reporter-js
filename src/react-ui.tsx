@@ -890,7 +890,7 @@ function fallbackJourney(bug: TrackedBugRecord): BugResolutionJourney {
     headline: bug.status_rollup.stage === "not_reproduced"
       ? "Could not confirm the issue"
       : bug.status_rollup.stage === "closed" ? "Closed"
-        : stopped ? "Needs team review"
+        : stopped ? bug.status_rollup.label || "Needs team review"
         : resolved ? "Confirmed resolved" : bug.status_rollup.label,
     outcome: bug.status_rollup.stage === "not_reproduced" ? "not_reproduced"
       : bug.status_rollup.stage === "closed" && !resolved ? "closed"
@@ -912,7 +912,7 @@ function fallbackJourney(bug: TrackedBugRecord): BugResolutionJourney {
       ...definition,
       label: stopped && index === currentIndex
         ? bug.status_rollup.stage === "not_reproduced" ? "Could not confirm"
-          : bug.status_rollup.stage === "closed" ? "Closed" : "Needs team review"
+          : bug.status_rollup.stage === "closed" ? "Closed" : bug.status_rollup.label || "Needs team review"
         : definition.label,
       state: index < currentIndex || (resolved && index <= currentIndex)
         ? "complete"
@@ -986,6 +986,14 @@ function BugResolutionProgress({ bug }: { readonly bug: TrackedBugRecord }): Rea
   </ol>;
 }
 
+function NextStep({label, summary, children}: {label: string; summary: string; children?: React.ReactNode}): ReactElement {
+  return <div data-handrail-bug-next-step="true" style={{ margin: "0 0 9px", padding: "9px 10px", border: "1px solid var(--handrail-bug-warning-text)", borderRadius: 8, background: "var(--handrail-bug-warning-surface)", color: "var(--handrail-bug-warning-text)", fontSize: 11, lineHeight: 1.45 }}>
+    <strong style={{ display: "block", marginBottom: 2 }}>Next step: {label}</strong>
+    <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{summary}</span>
+    {children}
+  </div>;
+}
+
 function BugResolutionReceipt({ bug }: { readonly bug: TrackedBugRecord }): ReactElement {
   const journey = journeyForBug(bug);
   const completed = journey.milestones.filter((milestone) => milestone.state === "complete");
@@ -1004,10 +1012,7 @@ function BugResolutionReceipt({ bug }: { readonly bug: TrackedBugRecord }): Reac
     <div>
       <div style={{ color: "var(--handrail-bug-muted-text)", fontSize: 10, fontWeight: 900, letterSpacing: ".08em", textTransform: "uppercase" }}>How Handrail handled it</div>
       <h4 style={{ margin: "5px 0 7px", fontSize: 17 }}>{journey.headline}</h4>
-      {journey.next_step && !bug.information_request && <div data-handrail-bug-next-step="true" style={{ margin: "0 0 9px", padding: "9px 10px", border: "1px solid var(--handrail-bug-warning-text)", borderRadius: 8, background: "var(--handrail-bug-warning-surface)", color: "var(--handrail-bug-warning-text)", fontSize: 11, lineHeight: 1.45 }}>
-        <strong style={{ display: "block", marginBottom: 2 }}>Next step: {journey.next_step.label}</strong>
-        <span>{journey.next_step.summary}</span>
-      </div>}
+      {journey.next_step && !bug.information_request && !bug.next_action && <NextStep label={journey.next_step.label} summary={journey.next_step.summary} />}
       {facts.length > 0
         ? <ul style={{ display: "grid", gap: 5, margin: 0, padding: 0, listStyle: "none", color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>{facts.map((fact) => <li key={fact}><span aria-hidden="true" style={{ marginRight: 7, color: completedTone, fontWeight: 900 }}>✓</span>{fact}</li>)}</ul>
         : <p style={{ margin: 0, color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>{journey.outcome === "closed" ? "This report is closed. No further automated work is planned." : "Handrail will add verification, safety, and release receipts as this report progresses."}</p>}
@@ -1183,6 +1188,8 @@ function BugHistoryRow({
   answerError,
   onAnswerDraftChange,
   onAnswerSubmit,
+  confirming,
+  onConfirm,
 }: {
   readonly bug: TrackedBugRecord;
   readonly busy: boolean;
@@ -1194,9 +1201,22 @@ function BugHistoryRow({
   readonly answering: boolean;
   readonly answerError: Readonly<Record<string, string | null>>;
   readonly onAnswerDraftChange: (requestId: string, draft: InformationAnswerDraft) => void;
+  readonly confirming: boolean;
+  readonly onConfirm: (bug: TrackedBugRecord) => Promise<void>;
   readonly onAnswerSubmit: (bug: TrackedBugRecord, request: BugInformationRequest) => void;
 }): ReactElement {
 
+  const action = bug.next_action;
+  const checking = confirming || action?.confirmation.checking === true;
+  const administratorStep = action && <div role="cell" style={{gridColumn: "1 / -1", minWidth: 0}}>
+    <NextStep label={action.label} summary={action.summary}>
+      {(action.confirmation.allowed || checking) && <div style={{marginTop: 8}}>
+        <button type="button" disabled={checking} onClick={() => void onConfirm(bug)} style={buttonStyle("secondary")}>
+          {checking ? "Checking…" : "I made this change"}
+        </button>
+      </div>}
+    </NextStep>
+  </div>;
   const group = bugStatusGroup(bug);
   const statusTimestamp = bug.status_rollup.updated_at || bug.updated_at;
   const journey = journeyForBug(bug);
@@ -1238,6 +1258,7 @@ function BugHistoryRow({
         {busy ? "Updating…" : bug.archived ? "Restore" : "Archive"}
       </button>}
     </div>
+    {!expanded && administratorStep}
     {rowQuestions(bug).map(informationRequest => <div key={informationRequest.id} role="cell" data-handrail-bug-information-request-cell="true" style={{ gridColumn: "1 / -1", minWidth: 0 }}>
       <BugInformationRequestCard
         key={informationRequest.id}
@@ -1249,7 +1270,7 @@ function BugHistoryRow({
         onSubmit={() => onAnswerSubmit(bug, informationRequest)}
       />
     </div>)}
-    {expanded && <div role="cell" data-handrail-bug-history-detail="true" style={{ display: "contents" }}><BugResolutionReceipt bug={bug} /></div>}
+    {expanded && <div role="cell" data-handrail-bug-history-detail="true" style={{ display: "contents" }}>{administratorStep}<BugResolutionReceipt bug={bug} /></div>}
   </article>;
 }
 
@@ -1303,6 +1324,30 @@ function BugHistory(): ReactElement {
     sort,
     ...overrides,
   });
+
+  const currentQuery = useRef(query());
+  currentQuery.current = query();
+  const confirmations = useRef(new Set<string>());
+  const [confirmingIds, setConfirmingIds] = useState<ReadonlySet<string>>(new Set());
+  const confirmAdministratorStep = async (bug: TrackedBugRecord) => {
+    const confirmation = bug.next_action?.confirmation;
+    if (!confirmation?.allowed || confirmation.checking || confirmations.current.has(bug.id)) return;
+    confirmations.current.add(bug.id);
+    setConfirmingIds(new Set(confirmations.current));
+    setHistoryActionError(null);
+    try {
+      await reporter.reporter.confirmAdministratorStep(bug.id);
+    } catch (error) {
+      const status = error instanceof BugReporterError ? error.statusCode : null;
+      setHistoryActionError(status === 403 ? "You don’t have permission to confirm this step."
+        : status === 409 ? "This step is no longer pending."
+        : status === 404 ? "This report is no longer available." : "Could not confirm the change. Try again.");
+    } finally {
+      try { await reporter.refreshBugs(currentQuery.current, true); } catch { /* Tracking displays refresh errors. */ }
+      confirmations.current.delete(bug.id);
+      setConfirmingIds(new Set(confirmations.current));
+    }
+  };
 
   const refresh = async (
     overrides: Partial<BugReporterTrackingQueryOptions> = {},
@@ -1550,6 +1595,8 @@ function BugHistory(): ReactElement {
             answering={answeringRequestId !== null}
             answerError={answerErrors}
             onAnswerDraftChange={changeAnswerDraft}
+            confirming={confirmingIds.has(bug.id)}
+            onConfirm={confirmAdministratorStep}
             onAnswerSubmit={(answeredBug, request) => void sendAnswer(answeredBug, request)}
           />)}
       {reporter.tracking.hasMore && <div style={{ display: "grid", placeItems: "center", padding: 10, borderBottom: "1px solid var(--handrail-bug-border)" }}>

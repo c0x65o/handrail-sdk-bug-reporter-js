@@ -323,7 +323,16 @@ export interface BugInformationRequestAnswerResult {
   readonly analysisResumed: boolean | null;
 }
 
+export interface BugAdministratorAction {
+  readonly kind: "administrator_correction";
+  readonly responsible: "administrator";
+  readonly label: string;
+  readonly summary: string;
+  readonly confirmation: { readonly allowed: boolean; readonly checking: boolean; readonly last_confirmed_at: string | null };
+}
+
 export interface TrackedBugRecord {
+  readonly next_action?: BugAdministratorAction | null;
   readonly is_owner?: boolean;
   readonly id: string;
   readonly title: string;
@@ -1136,6 +1145,18 @@ function bugInformationRequest(input: unknown, owner: boolean): BugInformationRe
   });
 }
 
+function administratorAction(value: unknown): BugAdministratorAction | null {
+  const action = plainRecord(value);
+  const confirmation = plainRecord(action?.confirmation);
+  const label = nullableString(action?.label);
+  const summary = nullableString(action?.summary);
+  if (action?.kind !== "administrator_correction" || action.responsible !== "administrator"
+    || !label || !summary || !confirmation) return null;
+  return { kind: action.kind, responsible: action.responsible, label, summary,
+    confirmation: { allowed: confirmation.allowed === true, checking: confirmation.checking === true,
+      last_confirmed_at: nullableString(confirmation.last_confirmed_at) } };
+}
+
 function trackedBugRecord(input: unknown): TrackedBugRecord | null {
   const record = plainRecord(input);
   const rollup = plainRecord(record?.status_rollup);
@@ -1146,7 +1167,7 @@ function trackedBugRecord(input: unknown): TrackedBugRecord | null {
   const impact = normalizeBugImpact(record?.canonical_impact ?? severity);
   const environment = nullableString(record?.environment);
   const status = nullableString(record?.status);
-  const label = nullableString(rollup?.label);
+  const label = nullableString(rollup?.label) || (stage === "needs_attention" || stage === "wont_fix" ? "Needs team review" : null);
   const rawStatus = nullableString(rollup?.raw_status);
   if (
     !record || !id || !title || !severity || !impact || !environment || !status || !label
@@ -1197,6 +1218,7 @@ function trackedBugRecord(input: unknown): TrackedBugRecord | null {
         : null,
       updated_at: nullableString(rollup.updated_at),
     }),
+    ...(record.next_action !== undefined ? { next_action: administratorAction(record.next_action) } : {}),
     resolution_journey: bugResolutionJourney(record.resolution_journey),
     information_request: bugInformationRequest(record.information_request, record.is_owner !== false),
     ...(Array.isArray(record.information_requests) ? {
@@ -2003,6 +2025,22 @@ export class HandrailBugReporterClient {
       );
     }
     return result;
+  }
+
+  async confirmAdministratorStep(bugId: string, options: { readonly signal?: AbortSignal } = {}) {
+    const id = cleanString(bugId);
+    if (!id) throw invalidTrackingQuery();
+    if (!this.endpoints) throw new BugReporterError("invalid_configuration", "Bug reporting is not configured.");
+    const url = urlWithQuery(`${this.endpoints.bugs}/${encodeURIComponent(id)}/administrator-step/confirm`,
+      { project_id: this.projectId, environment: this.environment });
+    const result = plainRecord(await this.trackingRequest(url, options.signal, "POST"));
+    if (result?.contract_version !== "v1" || result.bug_id !== id || result.confirmed !== true
+      || typeof result.replayed !== "boolean" || !(result.confirmed_by === null || typeof result.confirmed_by === "string")
+      || !(result.check_started === null || typeof result.check_started === "boolean")) {
+      throw new BugReporterError("tracking_rejected", "Confirmation returned an invalid response.");
+    }
+    return { contract_version: "v1" as const, bug_id: id, confirmed: true as const, replayed: result.replayed,
+      confirmed_by: result.confirmed_by, check_started: result.check_started };
   }
 
   private async changeBugArchiveState(

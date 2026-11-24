@@ -625,3 +625,19 @@ test("same-origin forwarding scopes information request answers and strips extra
       && error.upstreamCode === "information_request_already_answered",
   );
 });
+
+test("same-origin administrator confirmation forwards a scoped bodyless POST", async () => {
+  let sent;
+  const handler = createSameOriginBugReporterHandler(sharedConfig({
+    resolveApplicationSessionToken: () => "admin-session",
+    fetch: async (url, init) => { sent = { url: String(url), ...init }; return jsonResponse({code:"bug_administrator_step_forbidden"}, 403); },
+  }));
+  const res = await handler(new Request("https://app.example/api/mobile-bug-reports/bugs/bug/administrator-step/confirm?project_id=spoof", {method:"POST"}));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).code, "bug_administrator_step_forbidden");
+  assert.match(sent.url, /\/bugs\/bug\/administrator-step\/confirm\?project_id=project-123&environment=staging$/);
+  assert.equal(sent.method, "POST");
+  assert.equal(sent.body, undefined);
+  assert.equal(sent.headers.authorization, "Bearer server-report-secret");
+  assert.equal(sent.headers[APPLICATION_SESSION_TOKEN_HEADER], "admin-session");
+});
