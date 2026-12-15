@@ -350,6 +350,7 @@ export interface TrackedBugRecord {
    * rows, against older Handrail servers, or when the projection is malformed.
    */
   readonly information_requests?: readonly BugInformationRequest[];
+  readonly reporter_question_test?: boolean;
   readonly information_request?: BugInformationRequest | null;
   /** Metadata from this reporter's latest submission for the canonical bug. */
   readonly reported_app_version: string | null;
@@ -440,6 +441,7 @@ export type BugReportSubmissionResult =
       response: JsonValue | null;
       notificationSubscription?: ReporterNotificationSubscription | null;
       notificationWarning?: string | null;
+      reporterVerified?: boolean;
     }>;
 
 export type BugReporterErrorCode =
@@ -1220,6 +1222,7 @@ function trackedBugRecord(input: unknown): TrackedBugRecord | null {
     }),
     ...(record.next_action !== undefined ? { next_action: administratorAction(record.next_action) } : {}),
     resolution_journey: bugResolutionJourney(record.resolution_journey),
+    ...(record.reporter_question_test === true ? { reporter_question_test: true } : {}),
     information_request: bugInformationRequest(record.information_request, record.is_owner !== false),
     ...(Array.isArray(record.information_requests) ? {
       information_requests: record.information_requests.map((q) => bugInformationRequest(q, record.is_owner !== false)).filter((q): q is BugInformationRequest => q !== null),
@@ -1695,6 +1698,7 @@ export class HandrailBugReporterClient {
     }
     const responseRecord = plainRecord(responseBody);
     const bugId = nullableString(responseRecord?.bug_id);
+    const verified = plainRecord(responseRecord?.reporter_identity)?.verification_result;
     let notificationSubscription: ReporterNotificationSubscription | null = null;
     let notificationWarning: string | null = null;
     if (input.notification?.notifyOnResolution === true) {
@@ -1732,6 +1736,7 @@ export class HandrailBugReporterClient {
       statusCode: response.status,
       bugId,
       response: responseBody,
+      ...(typeof verified === "boolean" ? { reporterVerified: verified } : {}),
       ...(input.notification?.notifyOnResolution === true
         ? { notificationSubscription, notificationWarning }
         : {}),

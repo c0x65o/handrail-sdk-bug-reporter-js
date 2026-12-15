@@ -156,6 +156,8 @@ payload, configuration snapshot, stored policy, retry body, error, log,
 storage, or analytics event. If the provider is missing, returns no session,
 or throws, ordinary bug reporting continues without verified attribution.
 
+The submission result exposes `reporterVerified` when Handrail confirms whether the report has a verified identity. The dialog offers verified reporters a shortcut to check for questions. If verification failed, it explains why the saved report cannot receive questions. An explicit question test shows the question and reply in place of the repair timeline.
+
 Policy discovery is best effort and never downloads Known Users. The SDK
 accepts only a version-1 response for the configured project and environment
 whose reporter identity is server-verified. The packaged UI shows a compact

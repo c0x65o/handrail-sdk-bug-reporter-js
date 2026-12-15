@@ -552,6 +552,7 @@ test("a notification failure still shows a thank-you screen and clearly confirms
     if (init.method === "GET") return jsonResponse(reporterPolicy);
     return jsonResponse({
       bug_id: "bug-ui-warning",
+      reporter_identity: { verification_result: false },
       notification_subscription: null,
       intake_warnings: [{
         code: "feedback_notification_subscription_failed",
@@ -585,6 +586,9 @@ test("a notification failure still shows a thank-you screen and clearly confirms
 
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-submission-success": "true" }).length, 1);
   assert.match(renderer.root.findByProps({ role: "alert" }).children.join(""), /bug is saved/i);
+  assert.match(renderedText(renderer.toJSON()), /couldn’t verify your account/);
+  assert.match(renderedText(renderer.toJSON()), /Sign in and submit a new report/);
+  assert.doesNotMatch(renderedText(renderer.toJSON()), /Check for questions|follow its progress/);
   assert.equal(requests.some((request) => request.url.includes("/subscription")), false);
   assert.equal(renderer.root.findAllByProps({ placeholder: "What is broken?" }).length, 0);
   await act(async () => renderer.unmount());
@@ -754,7 +758,7 @@ test("My bugs uses the provider history, filters, and individual archive and res
   const archivedOverview = renderer.root.findByProps({ "data-handrail-bug-history-overview": "true" });
   assert.deepEqual(
     archivedOverview.findAllByType("button").map(renderedText),
-    ["All 2", "Needs team review 0", "Working 1", "Finished 1", "Could not confirm 0"],
+    ["All 2", "Needs attention 0", "Working 1", "Finished 1", "Could not confirm 0"],
   );
   assert.equal(archivedOverview.findAllByType("strong").length, 0);
   await act(async () => {
@@ -785,7 +789,7 @@ test("a submitted bug marks loaded tracking stale and refreshes it when My bugs 
     requests.push({ url: String(url), method: init.method });
     if (init.method === "POST") {
       bugs.unshift(trackedBug("bug-new"));
-      return jsonResponse({ bug_id: "bug-new" }, 201);
+      return jsonResponse({ bug_id: "bug-new", reporter_identity: { verification_result: true } }, 201);
     }
     return jsonResponse({
       contract_version: "v1",
@@ -840,7 +844,7 @@ test("a submitted bug marks loaded tracking stale and refreshes it when My bugs 
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-submission-success": "true" }).length, 1);
 
   await act(async () => {
-    renderer.root.findByProps({ "data-handrail-bug-view-switch": "history" }).props.onClick();
+    renderer.root.findByProps({ children: "Check for questions" }).props.onClick();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   assert.equal(requests.filter((request) => request.method === "GET").length, 2);

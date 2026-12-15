@@ -844,7 +844,7 @@ const HISTORY_FILTERS: readonly {
   readonly label: string;
 }[] = Object.freeze([
   { value: "", label: "All" },
-  { value: "needs_attention", label: "Needs team review" },
+  { value: "needs_attention", label: "Needs attention" },
   { value: "in_progress", label: "Working" },
   { value: "closed", label: "Finished" },
   { value: "not_reproduced", label: "Could not confirm" },
@@ -1166,7 +1166,7 @@ function BugInformationRequestCard({
     </label>}
     {error && <div role="alert" style={{ ...styles.status, marginBottom: 0, background: "var(--handrail-bug-danger-surface)", color: "var(--handrail-bug-danger-text)" }}>{error}</div>}
     {request.response_allowed ? <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <span style={{ flex: "1 1 200px", minWidth: 0, color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>Handrail reviews this report again with your answer.</span>
+      <span style={{ flex: "1 1 200px", minWidth: 0, color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>Your answer will be saved with this report.</span>
       <button
         type="submit"
         disabled={!canSend}
@@ -1228,20 +1228,22 @@ function BugHistoryRow({
       {bug.reporter_occurrence_count > 1 && <span style={{ display: "block", marginTop: 3, color: "var(--handrail-bug-muted-text)", fontSize: 10 }}>{bug.reporter_occurrence_count} reports</span>}
     </div>
     <div role="cell" data-handrail-bug-history-cell="journey" style={{ minWidth: 0, overflowX: "auto", padding: "3px 0" }}>
-      <BugResolutionProgress bug={bug} />
+      {bug.reporter_question_test
+        ? <strong style={{ fontSize: 12, color: "var(--handrail-bug-text)" }}>{bug.information_request?.response_allowed ? "Answer the test question below" : bug.status_rollup.label}</strong>
+        : <BugResolutionProgress bug={bug} />}
     </div>
     <div role="cell" data-handrail-bug-history-cell="secondary" style={{ minWidth: 0, color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>
       <span style={{ display: "flex", alignItems: "center", gap: 7 }}><span aria-hidden="true" style={{ width: 7, height: 7, flex: "0 0 7px", borderRadius: 999, background: severityColor(bug.severity) }} />{bugSeverityLabel(bug.severity)}</span>
       {journey.handling === "automatic" && <strong style={{ display: "block", marginTop: 5, color: "var(--handrail-bug-success-text)", fontSize: 9 }}>Handled automatically</strong>}
-      {journey.outcome !== "closed" && journey.handling === "team_review" && <strong style={{ display: "block", marginTop: 5, color: "var(--handrail-bug-warning-text)", fontSize: 9 }}>Team review</strong>}
+      {!bug.reporter_question_test && !bug.information_request && journey.outcome !== "closed" && journey.handling === "team_review" && <strong style={{ display: "block", marginTop: 5, color: "var(--handrail-bug-warning-text)", fontSize: 9 }}>Team review</strong>}
     </div>
     <div role="cell" data-handrail-bug-history-cell="status" style={{ display: "grid", gap: 5, minWidth: 0 }}>
       <span title={bugDate(bug.last_reported_at)} style={{ color: "var(--handrail-bug-muted-text)", fontSize: 10 }}>{bugRelativeAge(bug.last_reported_at)}</span>
-      <span style={{ overflow: "hidden", maxWidth: "100%", padding: "3px 7px", border: "1px solid", borderRadius: 6, textAlign: "center", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 9, fontWeight: 800, ...statusBadgeStyle(group, bug.status_rollup.label, resolved) }}>{journey.headline}</span>
+      <span style={{ overflow: "hidden", maxWidth: "100%", padding: "3px 7px", border: "1px solid", borderRadius: 6, textAlign: "center", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 9, fontWeight: 800, ...statusBadgeStyle(group, bug.status_rollup.label, resolved) }}>{bug.information_request?.response_allowed ? "Needs your input" : journey.headline}</span>
       {journey.total_duration_ms !== null && <strong title={bugDate(statusTimestamp)} style={{ color: resolved ? "var(--handrail-bug-success-text)" : "var(--handrail-bug-muted-text)", fontSize: 9 }}>in {bugDuration(journey.total_duration_ms)}</strong>}
     </div>
     <div role="cell" data-handrail-bug-history-cell="action" style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-      <button type="button" aria-expanded={expanded} aria-label={`View ${bug.title}`} onClick={() => onToggle(bug.id)} style={styles.historyActionButton}>{expanded ? "Hide" : "View"}</button>
+      {!bug.reporter_question_test && <button type="button" aria-expanded={expanded} aria-label={`View ${bug.title}`} onClick={() => onToggle(bug.id)} style={styles.historyActionButton}>{expanded ? "Hide" : "View"}</button>}
       {bug.is_owner !== false && <button
         type="button"
         disabled={busy}
@@ -1270,7 +1272,7 @@ function BugHistoryRow({
         onSubmit={() => onAnswerSubmit(bug, informationRequest)}
       />
     </div>)}
-    {expanded && <div role="cell" data-handrail-bug-history-detail="true" style={{ display: "contents" }}>{administratorStep}<BugResolutionReceipt bug={bug} /></div>}
+    {expanded && !bug.reporter_question_test && <div role="cell" data-handrail-bug-history-detail="true" style={{ display: "contents" }}>{administratorStep}<BugResolutionReceipt bug={bug} /></div>}
   </article>;
 }
 
@@ -1608,7 +1610,7 @@ function BugHistory(): ReactElement {
   </section>;
 }
 
-function BugReportForm({ onCancel }: { readonly onCancel: () => void }): ReactElement {
+function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void; readonly onHistory?: () => void }): ReactElement {
   const reporter = useHandrailBugReporter();
   const successHeadingId = useId();
   const [localError, setLocalError] = useState<string | null>(null);
@@ -1787,8 +1789,12 @@ function BugReportForm({ onCancel }: { readonly onCancel: () => void }): ReactEl
         Thanks for submitting this bug
       </h3>
       <p role="status" aria-live="polite" style={{ maxWidth: 560, margin: 0, color: "var(--handrail-bug-muted-text)", lineHeight: 1.55 }}>
-        Your report was sent to the product team. You can follow its progress from My bugs.
+        Your report was sent to the product team.
+        {onHistory && result?.reporterVerified === true && " You can check back here for questions from the team."}
       </p>
+      {result?.reporterVerified === false && <div role="status" style={{ ...styles.status, maxWidth: 560, marginTop: 18, marginBottom: 0, background: "var(--handrail-bug-warning-surface)", color: "var(--handrail-bug-warning-text)" }}>
+        We couldn’t verify your account for this report, so you can’t receive questions on it. Sign in and submit a new report to receive questions. If you’re already signed in, ask the site administrator to check account verification first.
+      </div>}
       {subscription?.active === true && <div style={{ ...styles.status, maxWidth: 560, marginTop: 18, marginBottom: 0, background: "var(--handrail-bug-success-surface)", color: "var(--handrail-bug-success-text)" }}>
         Email updates are enabled{subscription.recipientHint ? ` for ${subscription.recipientHint}` : ""}.
       </div>}
@@ -1796,6 +1802,7 @@ function BugReportForm({ onCancel }: { readonly onCancel: () => void }): ReactEl
         Your bug is saved, but email updates could not be enabled.
       </div>}
       <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap", marginTop: 24 }}>
+        {onHistory && result?.reporterVerified === true && <button type="button" onClick={onHistory} style={buttonStyle("secondary")}>Check for questions</button>}
         <button type="button" onClick={startAnotherReport} style={buttonStyle("secondary")}>Report another bug</button>
         <button type="button" onClick={onCancel} style={buttonStyle("primary")}>Done</button>
       </div>
@@ -2097,6 +2104,7 @@ export function HandrailBugReporterDialog({
   const variables = appearanceVariables(appearance);
   const historyCount = reporter.tracking.summary?.total
     ?? (reporter.tracking.status === "ready" ? reporter.tracking.bugs.length : null);
+  const hasQuestion = reporter.tracking.bugs.some(bug => bug.information_request?.response_allowed === true);
   const dialogHeading = tab === "history" ? (reporter.policy?.allUsersHistory ? "Bug reports" : "My bug reports") : heading;
   const dialogDescription = tab === "history"
     ? "Scan current status, progress, impact, and the next step for every report."
@@ -2132,19 +2140,19 @@ export function HandrailBugReporterDialog({
           {showHistory && <button
             type="button"
             data-handrail-bug-view-switch={tab === "history" ? "report" : "history"}
-            aria-label={tab === "history" ? "Report a bug" : "View my bug reports"}
+            aria-label={tab === "history" ? "Report a bug" : hasQuestion ? "Answer a question in my bug reports" : "View my bug reports"}
             onClick={() => selectTab(tab === "history" ? "report" : "history")}
             style={tab === "history" ? buttonStyle("primary") : buttonStyle("secondary")}
           >
-            {tab === "history" ? "Report a bug" : "My bug reports"}
-            {tab === "report" && historyCount !== null && <span aria-label={`${historyCount} total`} style={{ display: "inline-grid", placeItems: "center", minWidth: 20, height: 20, marginLeft: 7, padding: "0 5px", borderRadius: 999, color: "var(--handrail-bug-muted-text)", background: "var(--handrail-bug-surface-muted)", fontSize: 10 }}>{historyCount}</span>}
+            {tab === "history" ? "Report a bug" : hasQuestion ? "Answer a question" : "My bug reports"}
+            {tab === "report" && !hasQuestion && historyCount !== null && <span aria-label={`${historyCount} total`} style={{ display: "inline-grid", placeItems: "center", minWidth: 20, height: 20, marginLeft: 7, padding: "0 5px", borderRadius: 999, color: "var(--handrail-bug-muted-text)", background: "var(--handrail-bug-surface-muted)", fontSize: 10 }}>{historyCount}</span>}
           </button>}
           <button type="button" aria-label="Close bug reporter" disabled={reporter.submission.status === "submitting"} onClick={closeDialog} style={{ ...buttonStyle("secondary"), width: 38, minWidth: 38, height: 38, padding: 0, fontSize: 20, lineHeight: 1, opacity: reporter.submission.status === "submitting" ? 0.65 : 1 }}>×</button>
         </div>
       </header>
       <div data-handrail-bug-reporter-content={tab} style={{ ...styles.content, ...(tab === "history" ? styles.historyContent : {}) }}>
         {tab === "report"
-          ? <div data-handrail-bug-report-panel="true" style={{ display: "flex", minHeight: 0, flex: "1 1 auto", flexDirection: "column" }}><BugReportForm onCancel={closeDialog} /></div>
+          ? <div data-handrail-bug-report-panel="true" style={{ display: "flex", minHeight: 0, flex: "1 1 auto", flexDirection: "column" }}><BugReportForm onCancel={closeDialog} onHistory={showHistory ? () => selectTab("history") : undefined} /></div>
           : <div style={{ display: "flex", width: "100%", minHeight: 0, flex: "1 1 auto" }}><BugHistory /></div>}
       </div>
     </section>
