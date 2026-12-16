@@ -116,6 +116,7 @@ export interface BugReportInput {
   readonly profileKey?: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly screenshot?: ScreenshotAttachment;
+  readonly attachments?: readonly File[];
   /** Explicit report-scoped consent for one email after the fix reaches the report environment. */
   readonly notification?: ReporterNotificationPreference;
 }
@@ -919,6 +920,39 @@ async function normalizeScreenshot(
     filename: safeScreenshotFilename(screenshot.filename, detectedMimeType),
     mimeType: detectedMimeType,
   });
+}
+
+export function validateBugAttachments(files: readonly File[], screenshot?: ScreenshotAttachment | null): string | null {
+  const count = files.length + Number(Boolean(screenshot));
+  if (count > 8) return "Attach at most 8 files.";
+  const data = screenshot?.data;
+  let total = typeof data === "string" ? base64Size(data.slice(data.indexOf(",") + 1).replace(/\s+/gu, ""))
+    : data && "size" in data ? data.size : data?.byteLength || 0;
+  for (const file of files) {
+    const zip = /\.zip$/iu.test(file.name);
+    if (!zip && !["image/png", "image/jpeg"].includes(file.type)) return "Choose PNG or JPEG screenshots or ZIP files.";
+    const single = !zip && count === 1;
+    if (!file.size || file.size > (single ? MAX_SCREENSHOT_BYTES : 5 * 1024 * 1024)) {
+      return single ? "Choose a screenshot up to 20 MiB." : "Each file must be between 1 byte and 5 MiB.";
+    }
+    total += file.size;
+  }
+  return count > 1 && total > 15 * 1024 * 1024 ? "Attachments must total at most 15 MiB." : null;
+}
+
+async function normalizeBugFiles(files: readonly File[]) {
+  return Promise.all(files.map(async file => {
+    if (/\.zip$/iu.test(file.name)) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.length < 22 || bytes[0] !== 80 || bytes[1] !== 75 ||
+          !((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6))) {
+        throw new BugReporterError("invalid_screenshot", "Choose a valid ZIP file.");
+      }
+      return { filename: file.name, data_url: "data:application/zip;base64," + encodeBase64(bytes) };
+    }
+    const image = await normalizeScreenshot({ data: file, filename: file.name });
+    return { filename: image.filename, data_url: `data:${image.mimeType};base64,${image.base64}` };
+  }));
 }
 
 function randomEventId(): string {
@@ -2194,13 +2228,22 @@ export class HandrailBugReporterClient {
           cleanString(input.notification.consentVersion) || "v1",
       };
     }
-    if (input.screenshot) {
+    const files = [...(input.attachments || [])];
+    if (files.length || input.screenshot) {
       if (!this.allowScreenshots) throw screenshotError();
-      const screenshot = await normalizeScreenshot(input.screenshot);
+      const error = validateBugAttachments(files, input.screenshot);
+      if (error) throw new BugReporterError("invalid_screenshot", error);
+    }
+    // Keep the primary image available to screenshot-specific triage and previews.
+    const index = files.findIndex(file => !/\.zip$/iu.test(file.name));
+    const primary = input.screenshot || (index >= 0 ? files.splice(index, 1)[0] : null);
+    if (primary) {
+      const screenshot = await normalizeScreenshot("data" in primary ? primary : { data: primary, filename: primary.name });
       payload.screenshot_base64 = screenshot.base64;
       payload.screenshot_filename = screenshot.filename;
       payload.screenshot_mime_type = screenshot.mimeType;
     }
+    if (files.length) payload.attachments = await normalizeBugFiles(files);
     return this.identityAdapter.stamp(payload);
   }
 

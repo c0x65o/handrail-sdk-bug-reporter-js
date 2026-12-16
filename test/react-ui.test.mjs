@@ -389,16 +389,16 @@ test("the packaged form delegates upload, paste, drop, thumbnail, policy, automa
   const reproducer = renderer.root.findByProps({ placeholder: "1. Open…  2. Click…  3. See…" });
   assert.equal(details.props.style.height, "100%");
   assert.equal(reproducer.props.style.height, "100%");
-  assert.equal(renderer.root.findByProps({ "aria-label": "Add or paste a screenshot" }).props.style.minHeight, 104);
+  assert.equal(renderer.root.findByProps({ "aria-label": "Add screenshots or ZIP files" }).props.style.minHeight, 104);
   await act(async () => {
     title.props.onChange({ target: { value: "Checkout is blocked" } });
     details.props.onChange({ target: { value: "Continue does not respond." } });
     reproducer.props.onChange({ target: { value: "1. Open checkout. 2. Click Continue." } });
   });
 
-  const invalidFileInput = renderer.root.findByProps({ "aria-label": "Attach screenshot" });
+  const invalidFileInput = renderer.root.findByProps({ "aria-label": "Attach screenshots or ZIP files" });
   assert.equal(invalidFileInput.props.hidden, true);
-  assert.equal(renderer.root.findAllByProps({ "aria-label": "Add or paste a screenshot" }).length, 1);
+  assert.equal(renderer.root.findAllByProps({ "aria-label": "Add screenshots or ZIP files" }).length, 1);
   await act(async () => invalidFileInput.props.onChange({
     target: { files: [{ type: "image/gif", name: "bad.gif" }], value: "bad.gif" },
   }));
@@ -409,14 +409,14 @@ test("the packaged form delegates upload, paste, drop, thumbnail, policy, automa
   await act(async () => invalidFileInput.props.onChange({ target: { files: [png], value: "checkout.png" } }));
   assert.equal(renderer.root.findAllByProps({ children: "checkout.png" }).length, 1);
   assert.equal(renderer.root.findAllByProps({ alt: "Bug report screenshot preview" }).length, 1);
-  assert.equal(renderer.root.findByProps({ alt: "Bug report screenshot preview" }).props.style.width, 144);
-  assert.equal(renderer.root.findByProps({ alt: "Bug report screenshot preview" }).props.style.height, 90);
+  assert.equal(renderer.root.findByProps({ alt: "Bug report screenshot preview" }).props.style.width, "100%");
+  assert.equal(renderer.root.findByProps({ alt: "Bug report screenshot preview" }).props.style.height, 68);
   const previewButton = renderer.root.findByProps({ "aria-label": "View attached screenshot larger" });
   assert.equal(previewButton.props["aria-haspopup"], "dialog");
   assert.equal(previewButton.props["aria-expanded"], false);
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-image-expand-affordance": "true" }).length, 1);
   assert.match(renderedText(renderer.root.findByProps({ "data-handrail-bug-image-expand-affordance": "true" })), /View/u);
-  await act(async () => previewButton.props.onClick());
+  await act(async () => previewButton.props.onClick({ currentTarget: { focus() {} } }));
   assert.equal(renderer.root.findByProps({ "aria-label": "View attached screenshot larger" }).props["aria-expanded"], true);
   const lightbox = renderer.root.findByProps({ "data-handrail-bug-screenshot-lightbox": "true" });
   assert.equal(lightbox.props.role, "dialog");
@@ -432,8 +432,8 @@ test("the packaged form delegates upload, paste, drop, thumbnail, policy, automa
   assert.equal(previewEscapePrevented, 1);
   assert.equal(previewEscapeStopped, 1);
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-screenshot-lightbox": "true" }).length, 0);
-  assert.equal(renderer.root.findAllByProps({ children: "Replace" }).length, 1);
-  assert.equal(renderer.root.findAllByProps({ children: "Remove" }).length, 1);
+  assert.equal(renderer.root.findAllByProps({ children: "Replace" }).length, 0);
+  assert.equal(renderer.root.findAllByProps({ "aria-label": "Remove checkout.png" }).length, 1);
 
   const pastedPng = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" });
   Object.defineProperty(pastedPng, "name", { value: "clipboard.png" });
@@ -450,7 +450,7 @@ test("the packaged form delegates upload, paste, drop, thumbnail, policy, automa
   }));
   assert.equal(prevented, 1);
   assert.equal(renderer.root.findAllByProps({ children: "clipboard.png" }).length, 1);
-  assert.equal(renderer.root.findAllByProps({ children: "checkout.png" }).length, 0);
+  assert.equal(renderer.root.findAllByProps({ children: "checkout.png" }).length, 1);
 
   const droppedPng = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" });
   Object.defineProperty(droppedPng, "name", { value: "dropped.png" });
@@ -468,7 +468,7 @@ test("the packaged form delegates upload, paste, drop, thumbnail, policy, automa
   assert.equal(dragPrevented, 2);
   assert.equal(dragData.dropEffect, "copy");
   assert.equal(renderer.root.findAllByProps({ children: "dropped.png" }).length, 1);
-  assert.equal(renderer.root.findAllByProps({ children: "clipboard.png" }).length, 0);
+  assert.equal(renderer.root.findAllByProps({ children: "clipboard.png" }).length, 1);
 
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-automation-policy": "true" }).length, 1);
   renderer.root.findByProps({ "data-handrail-bug-access-summary": "true" });
@@ -501,6 +501,8 @@ test("the packaged form delegates upload, paste, drop, thumbnail, policy, automa
   assert.equal(submitted.description, "Continue does not respond.");
   assert.equal(submitted.reproducer, "1. Open checkout. 2. Click Continue.");
   assert.equal(submitted.screenshot_mime_type, "image/png");
+  assert.equal(submitted.screenshot_filename, "checkout.png");
+  assert.deepEqual(submitted.attachments.map(file => file.filename), ["clipboard.png", "dropped.png"]);
   assert.equal(submitted.severity, "high");
   assert.equal(submitted.automation_requests, undefined);
   assert.deepEqual(submitted.reporter_notification, {

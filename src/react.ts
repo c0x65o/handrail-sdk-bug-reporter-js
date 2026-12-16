@@ -163,6 +163,7 @@ export interface BugReporterFormState {
   readonly profileKey?: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly screenshot: ScreenshotAttachment | null;
+  readonly attachments: readonly File[];
   readonly automationRequests: readonly AutomationOptionKey[];
   readonly notifyOnResolution: boolean;
 }
@@ -299,6 +300,7 @@ function initialFormState(
     profileKey: initial?.profileKey,
     metadata: initial?.metadata,
     screenshot: initial?.screenshot || null,
+    attachments: initial?.attachments || [],
     automationRequests: Object.freeze([...(initial?.automationRequests || [])]),
     notifyOnResolution: initial?.notifyOnResolution === true,
   };
@@ -467,6 +469,7 @@ function BugReporterSessionProvider({
         profileKey: form.profileKey,
         metadata: form.metadata,
         screenshot: form.screenshot || undefined,
+        attachments: form.attachments,
         ...(form.notifyOnResolution
           ? {
               notification: {

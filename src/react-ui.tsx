@@ -19,7 +19,7 @@ import {
 import {
   BugReporterError,
   MAX_INFORMATION_REQUEST_ANSWER_CHARACTERS,
-  MAX_SCREENSHOT_BYTES,
+  validateBugAttachments,
   type BugInformationRequest,
   type BugResolutionJourney,
   type BugResolutionMilestone,
@@ -537,9 +537,8 @@ const styles: Record<string, CSSProperties> = {
     background: "var(--handrail-bug-surface)",
   },
   screenshotThumbnail: {
-    width: 144,
-    height: 90,
-    flex: "0 0 144px",
+    width: "100%",
+    height: 68,
     border: "1px solid var(--handrail-bug-border)",
     borderRadius: 8,
     objectFit: "cover",
@@ -547,7 +546,7 @@ const styles: Record<string, CSSProperties> = {
   },
   screenshotPreviewButton: {
     position: "relative",
-    flex: "0 0 144px",
+    width: "100%",
     margin: 0,
     padding: 0,
     border: 0,
@@ -742,20 +741,6 @@ function screenshotPreviewUrl(
     return { url: URL.createObjectURL(screenshot.data), revoke: true };
   }
   return { url: null, revoke: false };
-}
-
-function screenshotDetails(screenshot: ScreenshotAttachment): string {
-  const type = screenshot.mimeType === "image/jpeg" ? "JPEG" : "PNG";
-  const size = typeof Blob !== "undefined" && screenshot.data instanceof Blob
-    ? screenshot.data.size
-    : null;
-  if (size === null) return `${type} · up to 20 MiB`;
-  const formatted = size < 1024
-    ? `${size} B`
-    : size < 1024 * 1024
-      ? `${(size / 1024).toFixed(1)} KiB`
-      : `${(size / (1024 * 1024)).toFixed(1)} MiB`;
-  return `${type} · ${formatted}`;
 }
 
 function bugDate(value: string | null): string {
@@ -1615,7 +1600,7 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
   const successHeadingId = useId();
   const [localError, setLocalError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [screenshotPreviewOpen, setScreenshotPreviewOpen] = useState(false);
+  const [previews, setPreviews] = useState<(string | null)[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const screenshotPreviewButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1647,66 +1632,44 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
   }, [notificationsAvailable, reporter.form.notifyOnResolution, reporter.updateForm]);
 
   useEffect(() => {
-    const screenshot = reporter.form.screenshot;
-    if (!screenshot) {
-      setPreviewUrl(null);
-      setScreenshotPreviewOpen(false);
-      return undefined;
-    }
-    const preview = screenshotPreviewUrl(screenshot);
-    setPreviewUrl(preview.url);
+    const selected = reporter.form.attachments.map(file =>
+      file.type.startsWith("image/") && !/\.zip$/iu.test(file.name)
+        ? screenshotPreviewUrl({ data: file }) : { url: null, revoke: false });
+    if (reporter.form.screenshot) selected.unshift(screenshotPreviewUrl(reporter.form.screenshot));
+    setPreviews(selected.map(item => item.url));
+    setPreviewUrl(null);
     return () => {
-      if (
-        preview.revoke
-        && preview.url
-        && typeof URL !== "undefined"
-        && typeof URL.revokeObjectURL === "function"
-      ) {
-        URL.revokeObjectURL(preview.url);
-      }
+      for (const item of selected) if (item.revoke && item.url) URL.revokeObjectURL(item.url);
     };
-  }, [reporter.form.screenshot]);
+  }, [reporter.form.screenshot, reporter.form.attachments]);
 
   const closeScreenshotPreview = () => {
-    setScreenshotPreviewOpen(false);
+    setPreviewUrl(null);
     screenshotPreviewButtonRef.current?.focus();
   };
 
-  const attachScreenshot = (file: File): boolean => {
-    setLocalError(null);
-    if (file.type !== "image/png" && file.type !== "image/jpeg") {
-      setLocalError("Choose a PNG or JPEG screenshot.");
-      return false;
-    }
-    if (file.size > MAX_SCREENSHOT_BYTES) {
-      setLocalError("Choose a PNG or JPEG screenshot no larger than 20 MiB.");
-      return false;
-    }
-    reporter.replaceScreenshot({
-      data: file,
-      mimeType: file.type,
-      filename: file.name || (file.type === "image/png"
-        ? "clipboard-screenshot.png"
-        : "clipboard-screenshot.jpg"),
-    });
-    return true;
+  const attachFiles = (files: File[]) => {
+    if (!files.length) return;
+    const attachments = [...reporter.form.attachments, ...files];
+    const error = validateBugAttachments(attachments, reporter.form.screenshot);
+    setLocalError(error);
+    if (!error) reporter.updateForm({ attachments });
   };
 
   const onScreenshot = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    attachFiles(Array.from(event.target.files || []));
     event.target.value = "";
-    if (!file) return;
-    attachScreenshot(file);
   };
 
   const onPaste = (event: ReactClipboardEvent<HTMLFormElement>) => {
     if (!reporter.canAttachScreenshot) return;
-    const file = Array.from(event.clipboardData.items)
-      .find((item) => item.kind === "file")
-      ?.getAsFile();
-    if (!file) return;
+    const files = Array.from(event.clipboardData.items)
+      .filter(item => item.kind === "file")
+      .map(item => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
+    if (!files.length) return;
     event.preventDefault();
-    attachScreenshot(file);
+    attachFiles(files);
   };
 
   const onScreenshotDragOver = (event: ReactDragEvent<HTMLElement>) => {
@@ -1718,11 +1681,11 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
 
   const onScreenshotDrop = (event: ReactDragEvent<HTMLElement>) => {
     if (!reporter.canAttachScreenshot) return;
-    const file = Array.from(event.dataTransfer.files)[0];
-    if (!file) return;
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
     event.preventDefault();
     setDragActive(false);
-    attachScreenshot(file);
+    attachFiles(files);
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -1747,7 +1710,7 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
       impact: "moderate",
       severity: undefined,
       reproducer: undefined,
-      screenshot: null,
+      screenshot: null, attachments: [],
       automationRequests: [],
       notifyOnResolution: false,
     });
@@ -1825,7 +1788,7 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
         style={{
           display: "grid",
           gridTemplateRows: reporter.canAttachScreenshot
-            ? "auto minmax(126px, 1.35fr) minmax(92px, .85fr) minmax(104px, .8fr)"
+            ? "auto minmax(126px, 1.35fr) minmax(92px, .85fr) minmax(104px, 1.4fr)"
             : "auto minmax(150px, 1.5fr) minmax(110px, 1fr)",
           minHeight: 0,
         }}
@@ -1857,57 +1820,67 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
       onDragOver={onScreenshotDragOver}
       onDragLeave={() => setDragActive(false)}
       onDrop={onScreenshotDrop}
-      style={{ display: "flex", minHeight: 104 }}
+      style={{ minHeight: 104, overflowY: "auto", paddingBottom: 4 }}
     >
       <input
         ref={fileInputRef}
-        aria-label="Attach screenshot"
+        aria-label="Attach screenshots or ZIP files"
         type="file"
-        accept="image/png,image/jpeg"
+        multiple
+        accept="image/png,image/jpeg,.zip,application/zip"
         hidden
         tabIndex={-1}
         onChange={onScreenshot}
       />
-      {reporter.form.screenshot ? <div style={styles.screenshotPreview}>
-        {previewUrl
+      <button type="button" aria-label="Add screenshots or ZIP files" onClick={() => fileInputRef.current?.click()} style={{
+        ...styles.screenshotDropzone,
+        minHeight: previews.length ? 44 : 104,
+        width: "100%",
+        color: dragActive ? "var(--handrail-bug-accent)" : "var(--handrail-bug-muted-text)",
+        borderColor: dragActive ? "var(--handrail-bug-accent)" : "var(--handrail-bug-border)",
+        cursor: "pointer", font: "inherit",
+      }}>
+        <strong>Add screenshots or ZIP files</strong>
+        <span style={{ fontSize: 11 }}>Upload, paste or drop up to 8 files · 5 MiB each · 15 MiB total</span>
+      </button>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: 8 }}>
+        {previews.map((url, index) => {
+          const offset = index - Number(Boolean(reporter.form.screenshot));
+          const file = reporter.form.attachments[offset];
+          const name = file?.name || reporter.form.screenshot?.filename || "Attached screenshot";
+          return <div key={index} style={{ ...styles.screenshotPreview, position: "relative", marginTop: 8, minWidth: 0, padding: 4, gap: 4 }}>
+            {url
           ? <button
-              ref={screenshotPreviewButtonRef}
               type="button"
               aria-label="View attached screenshot larger"
               aria-haspopup="dialog"
-              aria-expanded={screenshotPreviewOpen}
-              onClick={() => setScreenshotPreviewOpen(true)}
+              aria-expanded={previewUrl === url}
+              onClick={event => { screenshotPreviewButtonRef.current = event.currentTarget; setPreviewUrl(url); }}
               style={styles.screenshotPreviewButton}
             >
-              <img src={previewUrl} alt="Bug report screenshot preview" style={{ ...styles.screenshotThumbnail, display: "block" }} />
+              <img src={url} alt="Bug report screenshot preview" style={{ ...styles.screenshotThumbnail, display: "block" }} />
               <span
                 data-handrail-bug-image-expand-affordance="true"
                 aria-hidden="true"
                 style={{ position: "absolute", right: 6, bottom: 6, display: "inline-flex", alignItems: "center", gap: 4, padding: "3px 6px", borderRadius: 999, color: "var(--handrail-bug-accent-text)", background: "var(--handrail-bug-accent)", boxShadow: "0 1px 4px rgba(0, 0, 0, 0.28)", fontSize: 9, fontWeight: 800, lineHeight: 1 }}
               ><span style={{ fontSize: 12 }}>↗</span> View</span>
             </button>
-          : <div role="img" aria-label="Screenshot preview unavailable" style={{ ...styles.screenshotThumbnail, display: "grid", placeItems: "center", color: "var(--handrail-bug-muted-text)", fontSize: 12 }}>Preview unavailable</div>}
-        <div style={{ flex: "1 1 180px", minWidth: 0 }}>
-          <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{reporter.form.screenshot.filename || "Attached screenshot"}</strong>
-          <div style={{ marginTop: 4, color: "var(--handrail-bug-muted-text)", fontSize: 12 }}>{screenshotDetails(reporter.form.screenshot)}</div>
-          <div style={{ display: "flex", gap: 12, marginTop: 10 }}>
-            <button type="button" onClick={() => fileInputRef.current?.click()} style={{ border: 0, padding: 0, color: "var(--handrail-bug-accent)", background: "transparent", cursor: "pointer", font: "inherit", fontWeight: 700 }}>Replace</button>
-            <button type="button" onClick={reporter.removeScreenshot} style={{ border: 0, padding: 0, color: "var(--handrail-bug-danger-text)", background: "transparent", cursor: "pointer", font: "inherit", fontWeight: 700 }}>Remove</button>
-          </div>
-        </div>
-      </div> : <button type="button" aria-label="Add or paste a screenshot" onClick={() => fileInputRef.current?.click()} style={{
-        ...styles.screenshotDropzone,
-        width: "100%",
-        color: dragActive ? "var(--handrail-bug-accent)" : "var(--handrail-bug-muted-text)",
-        borderColor: dragActive ? "var(--handrail-bug-accent)" : "var(--handrail-bug-border)",
-        cursor: "pointer",
-        font: "inherit",
-        fontWeight: 700,
-      }}><span aria-hidden="true" style={{ marginRight: 8, fontSize: 20 }}>+</span>Add or paste a screenshot</button>}
+          : <strong style={{ display: "grid", placeItems: "center", width: "100%", height: 68 }}>{/\.zip$/iu.test(name) ? "ZIP" : "Preview unavailable"}</strong>}
+            <div style={{ minWidth: 0, width: "100%", fontSize: 11 }}>
+              <strong title={name} style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</strong>
+              <button type="button" aria-label={`Remove ${name}`} onClick={() => {
+                setLocalError(null);
+                if (offset < 0) reporter.removeScreenshot();
+                else reporter.updateForm({ attachments: reporter.form.attachments.filter((_, i) => i !== offset) });
+              }} style={{ position: "absolute", top: 4, right: 4, width: 23, height: 23, padding: 0, border: 0, borderRadius: 12, cursor: "pointer", background: "rgba(15,23,42,.78)", color: "#fff" }}>×</button>
+            </div>
+          </div>;
+        })}
+      </div>
         </div>}
       </section>
 
-      {screenshotPreviewOpen && previewUrl && <section
+      {previewUrl && <section
         data-handrail-bug-screenshot-lightbox="true"
         role="dialog"
         aria-modal="true"
@@ -2067,7 +2040,7 @@ export function HandrailBugReporterDialog({
         impact: "moderate",
         severity: undefined,
         reproducer: undefined,
-        screenshot: null,
+        screenshot: null, attachments: [],
         automationRequests: [],
         notifyOnResolution: false,
       });

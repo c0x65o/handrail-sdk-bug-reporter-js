@@ -1298,3 +1298,28 @@ test("same-origin reporters answer information requests through the relative for
   assert.equal(call.init.headers.authorization, undefined);
   assert.deepEqual(JSON.parse(call.init.body), { option: "A" });
 });
+
+test("bug reports preserve seven images and a ZIP, counting the primary screenshot once", async () => {
+  const sent = [];
+  const config = reporterConfig({
+    allowScreenshots: true,
+    fetch: async (_url, init) => {
+      sent.push(JSON.parse(init.body));
+      return jsonResponse({ bug_id: "multiple" }, 201);
+    },
+  });
+  const reporter = createBugReporter(config);
+  const zip = new File([Buffer.from("UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==", "base64")], "logs.zip", { type: "application/x-zip-compressed" });
+  const images = Array.from({ length: 7 }, (_, index) => new File(
+    [Buffer.from("iVBORw0KGgoA", "base64")], `screen-${index}.png`, { type: "image/png" },
+  ));
+  const report = { title: "Checkout", description: "Screenshots", attachments: [zip, ...images] };
+  await reporter.submit(report);
+  assert.equal(sent[0].screenshot_filename, "screen-0.png");
+  assert.equal(sent[0].attachments.length, 7);
+  assert.equal(sent[0].attachments[0].data_url, "data:application/zip;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==");
+  await assert.rejects(reporter.submit({ ...report, screenshot: { data: images[0] } }), /at most 8/);
+  await assert.rejects(reporter.submit({ ...report, attachments: [new File(["invalid"], "logs.zip")] }), /valid ZIP/);
+  await assert.rejects(createBugReporter({ ...config, allowScreenshots: false }).submit(report));
+  assert.equal(sent.length, 1);
+});

@@ -192,7 +192,9 @@ return the complete report. Built-in redaction runs again after every hook so
 a hook cannot accidentally reintroduce a sensitive-key value.
 
 Screenshots are disabled unless `allowScreenshots: true` is configured. A
-report can then include one `screenshot` as a `Blob`, `ArrayBuffer`, typed
+report can include up to eight PNG, JPEG or ZIP files in `attachments` (a browser File array). Selecting more files appends to the selection. Each file in a batch can be up to 5 MiB with a 15 MiB total. The first image becomes the primary screenshot unless one is supplied explicitly. An explicit primary screenshot counts toward the eight.
+
+A report can also include a single `screenshot` as a `Blob`, `ArrayBuffer`, typed
 array, base64 string, or data URL. The SDK accepts only signature-matching
 `image/png` and `image/jpeg`, strips unsafe filename characters, and rejects
 decoded data larger than Handrail intake's 20 MiB limit before making a
