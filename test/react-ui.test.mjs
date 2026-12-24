@@ -676,7 +676,7 @@ test("My bugs uses the provider history, filters, and individual archive and res
           status_rollup: {
             ...closedBug.status_rollup,
             stage: "closed",
-            label: "Resolved",
+            label: "Closed — unverified",
             terminal: true,
             raw_status: "fixed",
             workflow_state: "fixed",
@@ -717,7 +717,7 @@ test("My bugs uses the provider history, filters, and individual archive and res
   assert.equal(historyHeaders.includes("App version"), false);
   assert.equal(historyHeaders.includes("Date"), false);
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-history-row": "true" }).length, 2);
-  assert.equal(renderer.root.findAll((node) => node.props["data-handrail-bug-journey-milestone"]).length, 12);
+  assert.equal(renderer.root.findAll((node) => node.props["data-handrail-bug-journey-milestone"]).length, 7);
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-resolution-progress": "true" }).length, 2);
   assert.ok(renderer.root.findAllByType("span").some((node) => (
     /^Updated .+ ago$/u.test(node.children.join(""))
@@ -732,6 +732,9 @@ test("My bugs uses the provider history, filters, and individual archive and res
   assert.equal(renderer.root.findAllByProps({ children: "Filters" }).length, 0);
   assert.equal(renderer.root.findAllByProps({ children: "Close" }).length, 0);
   const viewButton = renderer.root.findByProps({ "aria-label": "View Bug bug-1" });
+  const withoutJourney = renderer.root.findAllByProps({ "data-handrail-bug-history-row": "true" })[1];
+  assert.match(renderedText(withoutJourney), /Closed — unverified/);
+  assert.doesNotMatch(renderedText(withoutJourney), /Confirmed resolved|Safety checked|Released/);
   const archiveButton = renderer.root.findByProps({ "aria-label": "Archive Bug bug-1" });
   assert.equal(viewButton.props.style.background, "transparent");
   assert.equal(archiveButton.props.style.background, "transparent");
@@ -743,7 +746,7 @@ test("My bugs uses the provider history, filters, and individual archive and res
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-resolution-receipt": "true" }).length, 1);
   assert.equal(renderer.root.findAllByProps({ "data-handrail-bug-next-step": "true" }).length, 1);
   assert.match(renderedText(renderer.root.findByProps({ "data-handrail-bug-next-step": "true" })), /read-only state comparison/i);
-  assert.equal(renderer.root.findAll((node) => node.props["data-handrail-bug-journey-milestone"]).length, 12);
+  assert.equal(renderer.root.findAll((node) => node.props["data-handrail-bug-journey-milestone"]).length, 7);
   const detailLabels = renderer.root.findByProps({ "data-handrail-bug-history-detail": "true" })
     .findAllByType("strong").map((node) => node.children.join(""));
   assert.ok(detailLabels.includes("Total time"));
@@ -760,7 +763,7 @@ test("My bugs uses the provider history, filters, and individual archive and res
   const archivedOverview = renderer.root.findByProps({ "data-handrail-bug-history-overview": "true" });
   assert.deepEqual(
     archivedOverview.findAllByType("button").map(renderedText),
-    ["All 2", "Needs attention 0", "Working 1", "Finished 1", "Could not confirm 0"],
+    ["All 2", "Needs attention 0", "Working 1", "Closed 1", "Could not confirm 0"],
   );
   assert.equal(archivedOverview.findAllByType("strong").length, 0);
   await act(async () => {

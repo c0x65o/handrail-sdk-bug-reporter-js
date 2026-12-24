@@ -236,7 +236,7 @@ export interface BugTrackingStatusRollup {
   readonly fixed_version: string | null;
   /** Current deployed application version for deployed stages. */
   readonly version: string | null;
-  readonly reverification_status?: "in_progress" | "passed" | "failed" | null;
+  readonly reverification_status?: "in_progress" | "passed" | "failed" | "inconclusive" | null;
   readonly updated_at: string | null;
 }
 
@@ -1247,10 +1247,10 @@ function trackedBugRecord(input: unknown): TrackedBugRecord | null {
       environment: nullableString(rollup.environment),
       fixed_version: nullableString(rollup.fixed_version),
       version: nullableString(rollup.version),
-      reverification_status: ["in_progress", "passed", "failed"].includes(
+      reverification_status: ["in_progress", "passed", "failed", "inconclusive"].includes(
         nullableString(rollup.reverification_status) || "",
       )
-        ? nullableString(rollup.reverification_status) as "in_progress" | "passed" | "failed"
+        ? nullableString(rollup.reverification_status) as "in_progress" | "passed" | "failed" | "inconclusive"
         : null,
       updated_at: nullableString(rollup.updated_at),
     }),

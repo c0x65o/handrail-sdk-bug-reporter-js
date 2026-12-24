@@ -831,86 +831,41 @@ const HISTORY_FILTERS: readonly {
   { value: "", label: "All" },
   { value: "needs_attention", label: "Needs attention" },
   { value: "in_progress", label: "Working" },
-  { value: "closed", label: "Finished" },
+  { value: "closed", label: "Closed" },
   { value: "not_reproduced", label: "Could not confirm" },
 ]);
 
 const HISTORY_REFRESH_INTERVAL_MS = 15_000;
 
-const FALLBACK_JOURNEY_STAGES = Object.freeze([
-  { key: "reported", label: "Reported" },
-  { key: "confirmed", label: "Confirmed" },
-  { key: "corrected", label: "Corrected" },
-  { key: "checked", label: "Safety checked" },
-  { key: "released", label: "Released" },
-  { key: "confirmed_resolved", label: "Confirmed resolved" },
-] as const);
-
-function fallbackJourney(bug: TrackedBugRecord): BugResolutionJourney {
-  const stageIndex: Record<TrackedBugRecord["status_rollup"]["stage"], number> = {
-    submitted: 0,
-    verifying: 1,
-    verified: 1,
-    fixing: 2,
-    fixed: 3,
-    deployed: bug.status_rollup.reverification_status === "passed" ? 5 : 4,
-    closed: 5,
-    not_reproduced: 1,
-    wont_fix: 1,
-    needs_attention: 1,
-  };
-  const resolved = (
-    bug.status_rollup.stage === "deployed"
-    && bug.status_rollup.reverification_status !== "in_progress"
-    && bug.status_rollup.reverification_status !== "failed"
-  ) || (bug.status_rollup.stage === "closed" && Boolean(bug.fixed_at));
-  const currentIndex = bug.status_rollup.stage === "closed" && !resolved
-    ? 0
-    : stageIndex[bug.status_rollup.stage];
-  const stopped = ["needs_attention", "not_reproduced", "wont_fix"].includes(
-    bug.status_rollup.stage,
-  ) || (bug.status_rollup.stage === "closed" && !resolved);
+function journeyForBug(bug: TrackedBugRecord): BugResolutionJourney {
+  if (bug.resolution_journey) return bug.resolution_journey;
+  // Shared history may omit private evidence. Only the report itself is
+  // known here. A fix timestamp and a deployment cannot attest an outcome.
+  const status = bug.status_rollup;
+  const closed = status.stage === "closed" || status.stage === "wont_fix";
   return {
     schema_version: 1,
-    headline: bug.status_rollup.stage === "not_reproduced"
-      ? "Could not confirm the issue"
-      : bug.status_rollup.stage === "closed" ? "Closed"
-        : stopped ? bug.status_rollup.label || "Needs team review"
-        : resolved ? "Confirmed resolved" : bug.status_rollup.label,
-    outcome: bug.status_rollup.stage === "not_reproduced" ? "not_reproduced"
-      : bug.status_rollup.stage === "closed" && !resolved ? "closed"
-        : stopped ? "needs_attention" : resolved ? "resolved" : "in_progress",
+    headline: status.label,
+    outcome: closed ? "closed" : status.stage === "not_reproduced" ? "not_reproduced"
+      : status.stage === "needs_attention" ? "needs_attention" : "in_progress",
     handling: "unknown",
     next_step: null,
     started_at: bug.first_reported_at,
-    completed_at: resolved ? bug.status_rollup.updated_at : null,
+    completed_at: null,
     total_duration_ms: null,
     verification_method: null,
     verification_label: null,
-    release_environment: bug.status_rollup.environment,
-    fixed_version: bug.status_rollup.fixed_version,
-    released_version: bug.status_rollup.version,
+    release_environment: status.stage === "deployed" ? status.environment : null,
+    fixed_version: status.fixed_version,
+    released_version: status.stage === "deployed" ? status.version : null,
     automatic_fix_authorized: false,
     automatic_delivery_authorized: false,
     approval_required: false,
-    milestones: FALLBACK_JOURNEY_STAGES.map((definition, index) => ({
-      ...definition,
-      label: stopped && index === currentIndex
-        ? bug.status_rollup.stage === "not_reproduced" ? "Could not confirm"
-          : bug.status_rollup.stage === "closed" ? "Closed" : bug.status_rollup.label || "Needs team review"
-        : definition.label,
-      state: index < currentIndex || (resolved && index <= currentIndex)
-        ? "complete"
-        : index === currentIndex ? stopped ? "stopped" : "current" : "upcoming",
-      started_at: index === 0 ? bug.first_reported_at : null,
-      completed_at: index === 0 ? bug.first_reported_at : null,
-      duration_ms: index === 0 ? 0 : null,
-    })),
+    milestones: [{
+      key: "reported", label: "Reported", state: "complete",
+      started_at: bug.first_reported_at, completed_at: bug.first_reported_at, duration_ms: null,
+    }],
   };
-}
-
-function journeyForBug(bug: TrackedBugRecord): BugResolutionJourney {
-  return bug.resolution_journey || fallbackJourney(bug);
 }
 
 function bugDuration(milliseconds: number | null): string {
@@ -986,7 +941,7 @@ function BugResolutionReceipt({ bug }: { readonly bug: TrackedBugRecord }): Reac
     ? "var(--handrail-bug-success-text)"
     : "var(--handrail-bug-accent)";
   const facts = [
-    journey.verification_label && `Confirmed with ${journey.verification_label.toLocaleLowerCase()}`,
+    journey.verification_label && `Checked with ${journey.verification_label.toLocaleLowerCase()}`,
     journey.automatic_fix_authorized && "Automation policy allowed the correction",
     completed.some((milestone) => milestone.key === "checked") && "Required safety checks completed",
     journey.automatic_delivery_authorized && "Release policy allowed delivery",
@@ -1000,13 +955,13 @@ function BugResolutionReceipt({ bug }: { readonly bug: TrackedBugRecord }): Reac
       {journey.next_step && !bug.information_request && !bug.next_action && <NextStep label={journey.next_step.label} summary={journey.next_step.summary} />}
       {facts.length > 0
         ? <ul style={{ display: "grid", gap: 5, margin: 0, padding: 0, listStyle: "none", color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>{facts.map((fact) => <li key={fact}><span aria-hidden="true" style={{ marginRight: 7, color: completedTone, fontWeight: 900 }}>✓</span>{fact}</li>)}</ul>
-        : <p style={{ margin: 0, color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>{journey.outcome === "closed" ? "This report is closed. No further automated work is planned." : "Handrail will add verification, safety, and release receipts as this report progresses."}</p>}
+        : <p style={{ margin: 0, color: "var(--handrail-bug-muted-text)", fontSize: 11 }}>{!bug.resolution_journey ? "Detailed history is unavailable." : journey.outcome === "closed" ? "This report is closed. No further automated work is planned." : "Handrail will add verification, safety, and release receipts as this report progresses."}</p>}
     </div>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, padding: 10, border: "1px solid var(--handrail-bug-border)", borderRadius: 9, background: "var(--handrail-bug-surface)", fontSize: 10 }}>
       <span><strong style={{ display: "block", color: "var(--handrail-bug-muted-text)" }}>Total time</strong><b style={{ fontSize: 14 }}>{bugDuration(journey.total_duration_ms)}</b></span>
       <span><strong style={{ display: "block", color: "var(--handrail-bug-muted-text)" }}>Handling</strong><b>{journey.outcome === "closed" ? "Closed" : journey.handling === "automatic" ? "Automatic" : journey.handling === "team_review" ? "Team review" : "Policy managed"}</b></span>
       <span><strong style={{ display: "block", color: "var(--handrail-bug-muted-text)" }}>Environment</strong><b>{journey.release_environment || bug.environment}</b></span>
-      <span><strong style={{ display: "block", color: "var(--handrail-bug-muted-text)" }}>Released version</strong><b>{journey.released_version || journey.fixed_version || (journey.outcome === "closed" ? "None recorded" : "Pending")}</b></span>
+      <span><strong style={{ display: "block", color: "var(--handrail-bug-muted-text)" }}>Released version</strong><b>{journey.released_version || (journey.outcome === "closed" ? "None recorded" : "Pending")}</b></span>
       <span style={{ gridColumn: "1 / -1" }}><strong style={{ display: "block", color: "var(--handrail-bug-muted-text)" }}>Reference</strong><b>{bug.id}</b></span>
     </div>
   </section>;
