@@ -212,6 +212,12 @@ await reporter.submit({
 });
 ```
 
+For hosts that accept only the primary screenshot, set `screenshotOnly` on
+`HandrailBugReporterDialog` or `HandrailBugReporterButton`. The picker accepts
+one PNG or JPEG up to 20 MiB across upload, paste and drop. Remove the image
+before selecting another. This setting respects `allowScreenshots` and leaves
+server-side enforcement to the host. The default picker remains multi-file.
+
 #### Host CSP for screenshot previews
 
 The packaged React UI renders selected, pasted, and dropped local screenshots

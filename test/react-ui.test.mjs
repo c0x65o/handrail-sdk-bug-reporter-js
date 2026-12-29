@@ -1320,3 +1320,35 @@ for (const [status, code, message] of [[403, "bug_administrator_step_forbidden",
     await act(async () => renderer.unmount());
   });
 }
+
+test("screenshot-only dialog enforces the host limit across upload, paste and drop", async () => {
+  let renderer;
+  await act(async () => {
+    renderer = create(renderInsideProvider(createElement(HandrailBugReporterDialog, {
+      open: true, onClose: () => {}, screenshotOnly: true,
+    })));
+  });
+  const root = renderer.root;
+  const input = root.findByProps({ "aria-label": "Attach screenshot" });
+  assert.equal(input.props.multiple, false);
+  assert.equal(input.props.accept, "image/png,image/jpeg");
+  assert.match(renderedText(renderer.toJSON()), /one PNG or JPEG.*20 MiB/);
+  assert.doesNotMatch(renderedText(renderer.toJSON()), /ZIP|8 files/);
+  const drop = (...files) => root.findByProps({ "data-handrail-bug-screenshot-dropzone": "true" })
+    .props.onDrop({ preventDefault() {}, dataTransfer: { files } });
+  const image = new File(["test"], "issue.png", { type: "image/png" });
+  await act(async () => drop(image, image));
+  assert.match(renderedText(renderer.toJSON()), /Choose one PNG or JPEG/);
+  assert.equal(input.props.disabled, false);
+  await act(async () => drop(new File(["test"], "test.zip", { type: "application/zip" })));
+  assert.equal(input.props.disabled, false);
+  await act(async () => input.props.onChange({ target: { files: [image] } }));
+  assert.equal(input.props.disabled, true);
+  await act(async () => root.findByType("form").props.onPaste({
+    preventDefault() {}, clipboardData: { items: [{ kind: "file", getAsFile: () => image }] },
+  }));
+  assert.match(renderedText(renderer.toJSON()), /Remove the current screenshot/);
+  await act(async () => root.findByProps({ "aria-label": "Remove issue.png" }).props.onClick());
+  assert.equal(input.props.disabled, false);
+  await act(async () => renderer.unmount());
+});

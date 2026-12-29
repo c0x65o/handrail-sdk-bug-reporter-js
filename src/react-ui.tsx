@@ -19,6 +19,7 @@ import {
 import {
   BugReporterError,
   MAX_INFORMATION_REQUEST_ANSWER_CHARACTERS,
+  MAX_SCREENSHOT_BYTES,
   validateBugAttachments,
   type BugInformationRequest,
   type BugResolutionJourney,
@@ -99,6 +100,8 @@ export interface HandrailBugReporterDialogProps {
   readonly onClose: () => void;
   readonly heading?: string;
   readonly appearance?: HandrailBugReporterAppearance;
+  /** Restrict this picker to one PNG or JPEG in the primary screenshot field. */
+  readonly screenshotOnly?: boolean;
   /** Set false to offer only submission. Defaults true. */
   readonly showHistory?: boolean;
 }
@@ -1550,7 +1553,7 @@ function BugHistory(): ReactElement {
   </section>;
 }
 
-function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void; readonly onHistory?: () => void }): ReactElement {
+function BugReportForm({ onCancel, onHistory, screenshotOnly }: { readonly screenshotOnly: boolean; readonly onCancel: () => void; readonly onHistory?: () => void }): ReactElement {
   const reporter = useHandrailBugReporter();
   const successHeadingId = useId();
   const [localError, setLocalError] = useState<string | null>(null);
@@ -1603,8 +1606,25 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
     screenshotPreviewButtonRef.current?.focus();
   };
 
+  const occupied = screenshotOnly && Boolean(reporter.form.screenshot || reporter.form.attachments.length);
+  const addLabel = screenshotOnly ? "Add screenshot" : "Add screenshots or ZIP files";
   const attachFiles = (files: File[]) => {
     if (!files.length) return;
+    if (screenshotOnly) {
+      if (occupied) {
+        setLocalError("Remove the current screenshot before adding another.");
+        return;
+      }
+      const [file] = files;
+      if (files.length !== 1 || !file || !["image/png", "image/jpeg"].includes(file.type) || /\.zip$/iu.test(file.name)) {
+        setLocalError("Choose one PNG or JPEG screenshot.");
+        return;
+      }
+      const error = validateBugAttachments(files);
+      setLocalError(error);
+      if (!error) reporter.replaceScreenshot({ data: file, filename: file.name });
+      return;
+    }
     const attachments = [...reporter.form.attachments, ...files];
     const error = validateBugAttachments(attachments, reporter.form.screenshot);
     setLocalError(error);
@@ -1646,6 +1666,10 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLocalError(null);
+    if (screenshotOnly && reporter.form.attachments.length) {
+      setLocalError("Remove the other attachments and add one PNG or JPEG screenshot.");
+      return;
+    }
     if (!reporter.form.title.trim() || !reporter.form.description.trim()) {
       setLocalError("Add a title and description before submitting.");
       return;
@@ -1779,24 +1803,27 @@ function BugReportForm({ onCancel, onHistory }: { readonly onCancel: () => void;
     >
       <input
         ref={fileInputRef}
-        aria-label="Attach screenshots or ZIP files"
+        aria-label={screenshotOnly ? "Attach screenshot" : "Attach screenshots or ZIP files"}
         type="file"
-        multiple
-        accept="image/png,image/jpeg,.zip,application/zip"
+        multiple={!screenshotOnly}
+        disabled={occupied}
+        accept={screenshotOnly ? "image/png,image/jpeg" : "image/png,image/jpeg,.zip,application/zip"}
         hidden
         tabIndex={-1}
         onChange={onScreenshot}
       />
-      <button type="button" aria-label="Add screenshots or ZIP files" onClick={() => fileInputRef.current?.click()} style={{
+      <button type="button" aria-label={occupied ? "Screenshot attached" : addLabel} disabled={occupied} onClick={() => fileInputRef.current?.click()} style={{
         ...styles.screenshotDropzone,
         minHeight: previews.length ? 44 : 104,
         width: "100%",
         color: dragActive ? "var(--handrail-bug-accent)" : "var(--handrail-bug-muted-text)",
         borderColor: dragActive ? "var(--handrail-bug-accent)" : "var(--handrail-bug-border)",
-        cursor: "pointer", font: "inherit",
+        cursor: occupied ? "default" : "pointer", font: "inherit",
       }}>
-        <strong>Add screenshots or ZIP files</strong>
-        <span style={{ fontSize: 11 }}>Upload, paste or drop up to 8 files · 5 MiB each · 15 MiB total</span>
+        <strong>{occupied ? "Screenshot attached" : addLabel}</strong>
+        <span style={{ fontSize: 11 }}>{occupied ? "Remove it to add another."
+          : screenshotOnly ? `Upload, paste or drop one PNG or JPEG · Up to ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MiB`
+          : "Upload, paste or drop up to 8 files · 5 MiB each · 15 MiB total"}</span>
       </button>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: 8 }}>
         {previews.map((url, index) => {
@@ -1920,6 +1947,7 @@ export function HandrailBugReporterDialog({
   onClose,
   heading = "Report a bug",
   appearance,
+  screenshotOnly = false,
   showHistory = true,
 }: HandrailBugReporterDialogProps): ReactElement | null {
   const reporter = useHandrailBugReporter();
@@ -2080,7 +2108,7 @@ export function HandrailBugReporterDialog({
       </header>
       <div data-handrail-bug-reporter-content={tab} style={{ ...styles.content, ...(tab === "history" ? styles.historyContent : {}) }}>
         {tab === "report"
-          ? <div data-handrail-bug-report-panel="true" style={{ display: "flex", minHeight: 0, flex: "1 1 auto", flexDirection: "column" }}><BugReportForm onCancel={closeDialog} onHistory={showHistory ? () => selectTab("history") : undefined} /></div>
+          ? <div data-handrail-bug-report-panel="true" style={{ display: "flex", minHeight: 0, flex: "1 1 auto", flexDirection: "column" }}><BugReportForm screenshotOnly={screenshotOnly} onCancel={closeDialog} onHistory={showHistory ? () => selectTab("history") : undefined} /></div>
           : <div style={{ display: "flex", width: "100%", minHeight: 0, flex: "1 1 auto" }}><BugHistory /></div>}
       </div>
     </section>
